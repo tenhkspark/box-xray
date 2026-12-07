@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""boxxray の芯（純関数）のテスト。ネットワークに出ない。"""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import boxxray as bx  # noqa: E402
+
+
+def st(act_gb=3.0, all_gb=60.0, kv_tok=10_000, mla=False, kv_const=0):
+    return dict(w=int(act_gb * 1e9), w_all=int(all_gb * 1e9), kv_tok=kv_tok,
+                kv_const=kv_const, mla=mla)
+
+
+class TestCeiling(unittest.TestCase):
+    def test_basic(self):
+        # 1トークンで読む 3GB。273GB/s × 85% ÷ 3GB = 77.35 tok/s
+        c = bx.ceiling_tok_s(st(), 0, 273, 0.85)
+        self.assertAlmostEqual(c, 273 * 0.85 / 3.0, places=3)
+
+    def test_kv_included(self):
+        c0 = bx.ceiling_tok_s(st(), 0, 273, 0.85)
+        c1 = bx.ceiling_tok_s(st(), 32768, 273, 0.85)
+        self.assertLess(c1, c0)          # 文脈が伸びるほど遅くなる
+        self.assertAlmostEqual(c1, 273 * 0.85 / (3.0 + 0.32768), places=3)
+
+    def test_mla_is_unknown(self):
+        self.assertIsNone(bx.ceiling_tok_s(st(mla=True), 32768, 273, 0.85))
+        self.assertIsNone(bx.kv_at(st(mla=True), 32768))
+
+    def test_no_weights(self):
+        s = st(); s["w"] = 0
+        self.assertIsNone(bx.ceiling_tok_s(s, 0, 273, 0.85))
+
+
+class TestFit(unittest.TestCase):
+    def test_resident_includes_headroom(self):
+        s = st(all_gb=60.0)
+        self.assertAlmostEqual(bx.need_bytes(s, 0) / 1e9, 61.2, places=2)   # 1.02（端数）
+
+    def test_128gb_box(self):
+        # 常駐120GBは載らず、60GBは載る
+        self.assertFalse(bx.fits(st(all_gb=120.0), 0, 128.0, 8.0))
+        self.assertTrue(bx.fits(st(all_gb=60.0), 32768, 128.0, 8.0))
+
+    def test_kv_can_decide(self):
+        s = st(all_gb=100.0, kv_tok=1_000_000)   # 1MB/token
+        self.assertTrue(bx.fits(s, 0, 128.0, 8.0))
+        self.assertFalse(bx.fits(s, 32768, 128.0, 8.0))
+
+
+class TestPickPrecision(unittest.TestCase):
+    def test_prefers_highest(self):
+        sts = {"bf16": st(all_gb=60.0), "fp8": st(all_gb=30.0), "nvfp4": st(all_gb=15.0)}
+        self.assertEqual(bx.pick_precision(sts, 0, 128.0, 8.0), "bf16")
+
+    def test_falls_back(self):
+        sts = {"bf16": st(all_gb=200.0), "fp8": st(all_gb=60.0), "nvfp4": st(all_gb=15.0)}
+        self.assertEqual(bx.pick_precision(sts, 0, 128.0, 8.0), "fp8")
+
+    def test_none_fit(self):
+        sts = {"bf16": st(all_gb=500.0), "fp8": st(all_gb=300.0), "nvfp4": st(all_gb=200.0)}
+        self.assertIsNone(bx.pick_precision(sts, 0, 128.0, 8.0))
+
+    def test_missing_bits_skipped(self):
+        sts = {"fp8": st(all_gb=60.0)}
+        self.assertEqual(bx.pick_precision(sts, 0, 128.0, 8.0), "fp8")
+
+
+class TestActiveParams(unittest.TestCase):
+    """Engram（ハッシュ表）は記憶に載るが、毎トークン読む量ではない。"""
+
+    CFG = dict(n_routed_experts=384, num_experts_per_tok=6, moe_intermediate_size=2304,
+               hidden_size=5120, num_hidden_layers=40)
+    META = dict(safetensors=dict(total=763_205_315_794))
+
+    def test_engram_is_excluded(self):
+        import model_xray as mx
+        cfg = dict(self.CFG, engram_num_embeddings=[384_006_168, 384_016_682], engram_head_dim=256)
+        a, note = mx.active_params("x/y", cfg, self.META)
+        self.assertAlmostEqual(a / 1e9, 31.5, delta=0.7)     # 実測の逆算（15〜31B）と同帯
+        self.assertIn("Engram", note)
+
+    def test_without_engram_keeps_old_math(self):
+        import model_xray as mx
+        a, note = mx.active_params("x/y", dict(self.CFG), self.META)
+        self.assertAlmostEqual(a / 1e9, 228.1, delta=1.0)    # 従来の式（Engram表が無いconfig）
+        self.assertNotIn("Engram", note)
+
+    def test_never_negative(self):
+        import model_xray as mx
+        cfg = dict(self.CFG, engram_num_embeddings=[10**12], engram_head_dim=256)
+        a, _ = mx.active_params("x/y", cfg, self.META)
+        self.assertGreater(a, 0)
+
+
+class TestClaimDelegation(unittest.TestCase):
+    """boxxray claim は spot_check に委譲する（--lang も引き継ぐ）。"""
+
+    def test_delegates_in_english(self):
+        import subprocess, sys as _sys
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        r = subprocess.run([_sys.executable, os.path.join(here, "boxxray.py"), "--lang", "en",
+                            "claim", "--text", "8.3x faster at 32k context"],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        self.assertNotRegex(r.stdout, r"[ぁ-ん]")
+
+
+class TestAdoptCard(unittest.TestCase):
+    """採用判断カードの芯（静的抽出と仮判定）。ネットワークに出ない。"""
+
+    SAMPLE = ("You need three DGX Sparks or four cabled as a ring on DGX OS. "
+              "Each node needs about 480 GiB of free disk. 64 KiB kernel and memory saver. "
+              "dual ConnectX-7 200 GbE RoCE paths. docs/setup.md explains how to undo it.")
+
+    def test_blockers(self):
+        import adopt
+        b = adopt.blockers(self.SAMPLE)
+        self.assertIn("kernel", b)
+        self.assertIn("net", b)
+        self.assertIn("disk", b)
+
+    def test_verdict_when_contradicted(self):
+        import adopt
+        self.assertIn("注意", adopt.verdict_line(1, 0, 0, {}))     # 1件は注意（条件を確認）
+        self.assertIn("非推奨", adopt.verdict_line(3, 0, 0, {}))   # 3件以上で非推奨
+
+    def test_verdict_when_blockers(self):
+        import adopt
+        v = adopt.verdict_line(0, 4, 73, {"kernel": "x"})
+        self.assertIn("前提", v)
+
+    def test_verdict_clean(self):
+        import adopt
+        v = adopt.verdict_line(0, 4, 73, {})
+        self.assertIn("試す価値", v)
+
+    def test_rollback_with_undo(self):
+        import adopt
+        self.assertIn("中", adopt.rollback(self.SAMPLE))
+
+
+class TestWeightsProvenance(unittest.TestCase):
+    """公式そのまま / 再量子化 / 改変 / 不明 の判定。"""
+
+    def test_native(self):
+        import adopt
+        v, ev = adopt.weights_provenance("Native weights. Nothing is re-quantized; loaded directly.", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+        self.assertIn("公式そのまま", v)
+
+    def test_requant_by_name(self):
+        import adopt
+        v, _ = adopt.weights_provenance("some text", "MiaAI-Lab/Qwen3.8-27B-DFlash2-EXL3-5.0bpw")
+        self.assertIn("再量子化", v)
+
+    def test_modified(self):
+        import adopt
+        v, _ = adopt.weights_provenance("Official weights plus runtime refusal-direction projection (abliterated).", "x/y")
+        self.assertIn("改変", v)
+
+    def test_unknown(self):
+        import adopt
+        v, _ = adopt.weights_provenance("A recipe with no statement about weights.", "MiaAI-Lab/foo")
+        self.assertIn("不明", v)
+
+    def test_kernel_quant_is_not_weights(self):
+        import adopt
+        v, _ = adopt.weights_provenance("Pre-quantized W8A8 prompt GEMMs and kernel-level quantization.", "MiaAI-Lab/foo")
+        self.assertIn("不明", v)
+
+
+class TestTrickyAggregates(unittest.TestCase):
+    """合計・投機・改変重みを、そのまま速度として読ませる投稿の型を弾く。"""
+
+    ST = dict(act=35e9, w=70e9, kv_tok=1e6, kv_const=0.0, max_pos=None, mla=False)
+
+    def _claim(self, text, quote, value, ctx):
+        off = text.find(quote)
+        return dict(kind="toks", quote=quote, value=value, unit="tok/s", offset=off, context=ctx)
+
+    def test_aggregate_is_not_single_stream(self):
+        import spot_check as sc
+        text = "DGX Spark: 1,653 tok/s across 126 streams, 17.7/u."
+        c = self._claim(text, "1,653 tok/s", 1653, "1,653 tok/s across 126 streams")
+        v, why = sc.judge(c, text, self.ST)
+        self.assertEqual(v, "判定不能")
+        self.assertIn("合計", why)
+
+    def test_speculation_without_breakdown(self):
+        import spot_check as sc
+        text = "DGX Spark, 198.5 tok/s with the DSpark drafter."
+        c = self._claim(text, "198.5 tok/s", 198.5, "198.5 tok/s with the DSpark drafter")
+        v, why = sc.judge(c, text, self.ST)
+        self.assertEqual(v, "判定不能")
+        self.assertIn("投機", why)
+
+    def test_speculation_elsewhere_in_text(self):
+        import spot_check as sc
+        text = ("DGX Spark, 120 tok/s. " + "x " * 200 + "The recipe uses a DSpark drafter for speed.")
+        c = self._claim(text, "120 tok/s", 120, "120 tok/s")
+        v, why = sc.judge(c, text, self.ST)
+        self.assertEqual(v, "判定不能")
+        self.assertIn("投機", why)
+
+    def test_modified_weights_elsewhere(self):
+        import spot_check as sc
+        text = ("Model & Weight Quant: Keys abliterated wo_b L10-35. " + "x " * 120 +
+                " DGX Spark: 100 tok/s decode.")
+        c = self._claim(text, "100 tok/s", 100, "100 tok/s decode")
+        v, why = sc.judge(c, text, self.ST)
+        self.assertEqual(v, "判定不能")
+        self.assertIn("重み", why)
+
+    def test_disclosed_quant_is_not_flagged(self):
+        import spot_check as sc
+        text = "On a DGX Spark, the EXL3 3.5bpw build does 12 tok/s."
+        c = self._claim(text, "12 tok/s", 12, "the EXL3 3.5bpw build does 12 tok/s")
+        v, why = sc.judge(c, text, self.ST)
+        self.assertNotIn("既定構成の数字として使えない", why or "")
+
+
+class TestTableCells(unittest.TestCase):
+    """表のセル内の単流値（例: `198.5` / `170.4`）を拾い、行ラベルを文脈にする。"""
+
+    def test_table_cell_is_extracted(self):
+        import spot_check as sc
+        text = ("| Mode | tok/s (low) | TTFT |\n|---|---|---|\n"
+                "| 1-User `c=1` (Agentic) | `198.5` / `170.4` | 269 ms |\n"
+                "| 96 users | `1,521.7` | 1.30 s |\n")
+        vals = {c["value"]: c for c in sc.extract(text) if c["kind"] == "toks"}
+        self.assertIn(198.5, vals)
+        self.assertIn("c=1", vals[198.5]["context"])
+
+    def test_nodes_scale_the_ceiling(self):
+        import spot_check as sc
+        st = dict(act=35e9, w=70e9, kv_tok=1e6, kv_const=0.0, max_pos=None, mla=False)
+        one = "On one DGX Spark it does 30 tok/s."
+        four = "On four DGX Sparks it does 30 tok/s."
+        c1 = dict(kind="toks", quote="30 tok/s", value=30, unit="tok/s",
+                  offset=one.find("30 tok/s"), context="it does 30 tok/s")
+        c4 = dict(kind="toks", quote="30 tok/s", value=30, unit="tok/s",
+                  offset=four.find("30 tok/s"), context="it does 30 tok/s")
+        v1, _ = sc.judge(c1, one, st)
+        v4, _ = sc.judge(c4, four, st)
+        self.assertEqual(v1, "不成立")            # 1台の上限（int4でも15.6）を超える
+        self.assertNotEqual(v4, "不成立")          # 4台なら上限が4倍になり、否定できない
+
+
+class TestRatioGuards(unittest.TestCase):
+    """『4x』の取り違え（ハード間比・bf16x のような形式名）を弾く。"""
+
+    def test_bf16x_is_not_a_ratio(self):
+        import spot_check as sc
+        text = "The 12-bit bf16x target head saved 0.39 GiB."
+        kinds = [(c["kind"], c["quote"]) for c in sc.extract(text)]
+        self.assertFalse(any(k == "ratio" for k, _ in kinds), kinds)
+
+    def test_hardware_ratio_is_not_a_kv_ratio(self):
+        import spot_check as sc
+        text = "RTX PRO 6000: discrete GDDR7 (~1.8 TB/s) gives roughly 4x the GB10 decode rate."
+        q = "4x"
+        c = dict(kind="ratio", quote=q, value=4.0, unit="x",
+                 offset=text.find(q), context="roughly 4x the GB10 decode rate")
+        st = dict(act=30e9, w=60e9, kv_tok=1e6, kv_const=0.0, max_pos=None, mla=False)
+        v, why = sc.judge(c, text, st)
+        self.assertEqual(v, "判定不能")
+        self.assertIn("ハード間", why)
+
+
+class TestOffload(unittest.TestCase):
+    """重みをGPUの外へ逃がす記述を読み、載らない判定にしない。"""
+
+    def test_unified_memory_saver_is_unknown_kind(self):
+        import adopt
+        kind, ev = adopt.detect_offload("signed memory-saver DKMS with UVM leaf-table packing enabled")
+        self.assertEqual(kind, "unknown")     # 圧縮か退避かは本文から決められない
+        self.assertTrue(ev)
+
+    def test_cpu_offload(self):
+        import adopt
+        self.assertEqual(adopt.detect_offload("vLLM --cpu-offload-gb 40 for the experts")[0], "host")
+
+    def test_nvme_spill(self):
+        import adopt
+        self.assertEqual(adopt.detect_offload("a 32 GiB spill reserve of expert weights on NVMe")[0], "evict")
+
+    def test_zram_is_compression(self):
+        import adopt
+        self.assertEqual(adopt.detect_offload("weights are kept in zram to fit the model")[0], "compress")
+
+    def test_no_offload_is_not_offload(self):
+        import adopt
+        self.assertEqual(adopt.detect_offload("no offload; everything stays in VRAM")[0], None)
+
+
+class TestMeasuredLedger(unittest.TestCase):
+    """台帳（measured.py）: 追加・参照・構成不一致の除外。"""
+
+    def setUp(self):
+        import tempfile, os
+        self.dir = tempfile.mkdtemp()
+        os.environ["BOXXRAY_MEASURED"] = os.path.join(self.dir, "m.json")
+
+    def tearDown(self):
+        import os
+        os.environ.pop("BOXXRAY_MEASURED", None)
+
+    def test_roundtrip_and_lookup(self):
+        import measured
+        measured.add("org/m", 42.0, hw="gb10", nodes=4, ctx=1048576, bits="fp8", source="t")
+        r = measured.lookup("org/m", "gb10", 4)
+        self.assertIsNotNone(r)
+        self.assertEqual((r or {}).get("tok_s"), 42.0)
+
+    def test_other_node_count_is_not_used(self):
+        import measured
+        measured.add("org/m", 42.0, hw="gb10", nodes=4)
+        self.assertIsNone(measured.lookup("org/m", "gb10", 2))
+
+
+class TestExplainGap(unittest.TestCase):
+    """実測が上限を上回る時の中身: 何がその差を出しうるか、本文に明記があるか。"""
+
+    def test_speculation_documented(self):
+        import adopt
+        mechs = [m for m in adopt.explain_gap("DSpark speculative decoding; acceptance 2.4 tokens", 1.5) if m["fits"]]
+        self.assertEqual(mechs[0]["key"], "spec")
+        self.assertTrue(mechs[0]["detail"])      # 受理率の内訳も本文にある
+
+    def test_acceptance_missing(self):
+        import adopt
+        mechs = [m for m in adopt.explain_gap("we use DSpark speculative decoding", 1.5) if m["fits"]]
+        self.assertFalse(mechs[0]["detail"])
+
+    def test_no_mechanism(self):
+        import adopt
+        mechs = [m for m in adopt.explain_gap("plain vLLM, no tricks", 1.5) if m["fits"]]
+        self.assertEqual(mechs, [])
+
+    def test_batch_only_for_big_gaps(self):
+        import adopt
+        mechs = [m for m in adopt.explain_gap("256 concurrent streams", 1.4) if m["fits"]]
+        self.assertEqual(mechs, [])
+
+
+class TestNodesTable(unittest.TestCase):
+    """比較表で 1× と 2× が並ぶ時は推奨（大きい方）を採る。"""
+
+    def test_pick_larger_from_table(self):
+        import adopt
+        txt = "| GPU nodes | 1 × DGX Spark (GB10) | 2 × DGX Spark (GB10) |"
+        self.assertEqual(adopt.nodes_from_name("Inkling-Small-NVFP4-Dual-DGX-Sparks", txt), 2)
+
+
+class TestPaperMode(unittest.TestCase):
+    """論文の扱い: 制御文字を落とす・年号や裸の倍数を主張にしない・モデル不明なら論文モードと言う。"""
+
+    def test_sanitize_control_chars(self):
+        import spot_check as sc
+        self.assertEqual(sc.sanitize("0\x0b\ts 9,s"), "0  s 9,s")
+
+    def test_noise_values(self):
+        import spot_check as sc
+        self.assertTrue(sc.is_noise_claim({"value": "9,s", "quote": "9,s"}))
+        self.assertTrue(sc.is_noise_claim({"value": "2026", "quote": "2026"}))
+        self.assertFalse(sc.is_noise_claim({"value": "5x", "quote": "5x faster", "context": ""}))
+
+    def test_paper_url(self):
+        import spot_check as sc
+        self.assertTrue(sc.is_paper("arxiv.org/pdf/2512.20687"))
+        self.assertFalse(sc.is_paper("https://github.com/x/y"))
+
+    def test_headline_paper_mode(self):
+        import spot_check as sc
+        rows = [({"value": "103×", "kind": "ratio", "quote": "103×", "offset": 0}, "判定不能", "モデルが特定できない")]
+        msg = sc.headline(rows, model_known=False, paper=True)
+        self.assertIn("論文モード", msg)
+
+
+class TestNeonReviewFixes(unittest.TestCase):
+    """Neon の指摘への回帰: 桁区切り・年号・toy同義語・論文モードの矛盾・終端マーカー。"""
+
+    def test_thousands_separator_is_kept(self):
+        import spot_check as sc
+        self.assertFalse(sc.is_noise_claim({"value": "1,856×", "quote": "up to 1,856×", "context": ""}))
+
+    def test_year_with_unit_is_kept(self):
+        import spot_check as sc
+        self.assertFalse(sc.is_noise_claim({"value": "2048", "quote": "2048 tok/s decode", "context": ""}))
+        self.assertTrue(sc.is_noise_claim({"value": "2026", "quote": "2026", "context": ""}))
+
+    def test_kv_reduction_multiplier_is_kept(self):
+        import spot_check as sc
+        self.assertFalse(sc.is_noise_claim({"value": "10.0x", "quote": "reduces KV memory by 10.0x", "context": ""}))
+
+    def test_toy_synonyms(self):
+        import spot_check as sc
+        self.assertTrue(sc.toy_evidence("a synthetic model trained on random data"))
+        self.assertTrue(sc.toy_evidence("microbenchmark numbers"))
+
+    def test_paper_mode_keeps_contradictions(self):
+        import spot_check as sc
+        rows = [({"value": "2×", "kind": "ratio", "quote": "2×", "offset": 0}, "不成立", "x"),
+                ({"value": "3×", "kind": "ratio", "quote": "3×", "offset": 1}, "判定不能", "y")]
+        msg = sc.headline(rows, model_known=False, paper=True)
+        self.assertIn("矛盾", msg)
+        self.assertIn("1", msg)
+
+
+class TestPdfPick(unittest.TestCase):
+    """PDF抽出の選択: 数値が欠けない候補を優先し、字数が多い方を採る。崩れは警告。"""
+
+    def test_prefers_more_content_with_same_numbers(self):
+        import spot_check as sc
+        a = "x" * 100 + " 42 tok/s"
+        b = "x" * 40 + " 42 tok/s"
+        tool, txt, warn = sc.pick_pdf_text([(a, "pdftotext -layout", sc.pdf_quality(a)),
+                                            (b, "pdftotext", sc.pdf_quality(b))])
+        self.assertEqual(txt, a)
+
+    def test_warns_when_numbers_drop(self):
+        import spot_check as sc
+        good = "42 tok/s 43 tok/s 44 tok/s" + " y" * 200
+        bad = "42 tok/s"
+        tool, txt, warn = sc.pick_pdf_text([(good, "pdftotext -layout", sc.pdf_quality(good)),
+                                            (bad, "pdftotext", sc.pdf_quality(bad))])
+        self.assertTrue(warn)
+
+
+class TestFlattenedPowers(unittest.TestCase):
+    """PDFで 10^3 が 103 に落ちた時の扱い（注記・自動判定しない）。"""
+
+    def test_display_note_with_space(self):
+        import spot_check as sc
+        q = sc.display_quote({"quote": "103 ×"})
+        self.assertIn("10の累乗", q)
+
+    def test_not_judged_even_with_model(self):
+        import spot_check as sc
+        c = {"kind": "ratio", "value": "103 ×", "quote": "103 ×", "offset": 0}
+        v, why = sc.judge(c, "103 × higher throughput", None)
+        self.assertEqual(v, "判定不能")
+
+
+class TestThroughExtract(unittest.TestCase):
+    """extract() が入れる value（float）と quote（文字列）の取り違えを防ぐ。"""
+
+    def test_flattened_power_reaches_judge(self):
+        import spot_check as sc
+        claims = [c for c in sc.extract("we see up to 103 × higher throughput per unit memory") if c["kind"] == "ratio"]
+        self.assertTrue(claims)
+        v, why = sc.judge(claims[0], "we see up to 103 × higher throughput per unit memory", None)
+        self.assertEqual(v, "判定不能")
+
+    def test_multiplier_with_context_is_kept(self):
+        import spot_check as sc
+        claims = sc.extract("it is 5x faster on this box")
+        self.assertFalse(any(sc.is_noise_claim(c) for c in claims))
+
+    def test_bare_multiplier_is_noise(self):
+        import spot_check as sc
+        claims = [c for c in sc.extract("row 7x 3x 9x") if c["kind"] == "ratio"]
+        self.assertTrue(all(sc.is_noise_claim(c) for c in claims))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
