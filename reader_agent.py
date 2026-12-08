@@ -160,6 +160,15 @@ def ground(card, text):
         return v
 
     out: dict[str, object] = {f: q(f) for f in ("hardware", "model", "precision", "batch", "baseline")}
+    # 「モデル」に量子化ラベル（IQ3_XXS 等）を入れていたら、精度へ移す
+    mv = out.get("model")
+    if mv and re.match(r"^(?:IQ\d\w*|Q\d\w*|BF16|FP16|FP8|FP4|NVFP4|AWQ|GPTQ|GGUF|MLX|\d+\s*bit)", str(mv).strip(), re.I):
+        issues.append("model: looks like a precision label")
+        if not out.get("precision"):
+            out["precision"] = mv
+            if isinstance(quotes, dict) and quotes.get("model"):
+                quotes["precision"] = quotes["model"]
+        out["model"] = None
     ctx = card.get("context_tokens")
     cq = quotes.get("context_tokens") if isinstance(quotes, dict) else None
     def _ctx_in(quote, v):

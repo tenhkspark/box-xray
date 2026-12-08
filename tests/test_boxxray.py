@@ -742,5 +742,65 @@ class TestHypeForms(unittest.TestCase):
         self.assertIn("途中で切れて", r.stdout)
 
 
+class TestPercentClaims(unittest.TestCase):
+    """「+40% boost」「10X faster」「4% faster」を倍率として拾う。"""
+
+    def test_percent_boost_is_ratio(self):
+        import spot_check as sc
+        c = sc.extract("Multi-GPU (+40%) boost")
+        r = [x for x in c if x["kind"] == "ratio"]
+        self.assertEqual(len(r), 1, c)
+        self.assertAlmostEqual(r[0]["value"], 1.4, places=3)
+
+    def test_capital_x_is_ratio(self):
+        import spot_check as sc
+        c = sc.extract("DGX Spark 10X faster")
+        r = [x for x in c if x["kind"] == "ratio"]
+        self.assertEqual([round(x["value"]) for x in r], [10], c)
+
+    def test_percent_multiples_do_not_duplicate(self):
+        import spot_check as sc
+        t = "Outputs 4% faster"
+        c = sc.dedupe_overlapping(sc.extract(t))
+        self.assertEqual([x["kind"] for x in c], ["ratio"], c)
+
+
+class TestTableColumnsAndQuant(unittest.TestCase):
+    """表の列（Prompt/Decode）と、量子化ラベルをモデルと呼ばないこと。"""
+
+    def test_table_prompt_column_is_prefill(self):
+        import spot_check as sc
+        t = ("Card | Model | Prompt (4K tokens) | Decode (story / code)\n"
+             "Arc A750 8 GB | IQ3_XXS | about 58 tok/s | about 16 tok/s")
+        st = dict(act=35e9, w=70e9, kv_tok=1e6, kv_const=0.0, max_pos=None, mla=False)
+        off = t.find("58 tok/s")
+        c = dict(kind="toks", quote="58 tok/s", value=58, unit="tok/s", offset=off,
+                 context=sc.sentence_at(t, off), table=True)
+        v, why = sc.judge(c, t, st)
+        self.assertIn("prefill", str(why))
+        off2 = t.find("16 tok/s")
+        c2 = dict(kind="toks", quote="16 tok/s", value=16, unit="tok/s", offset=off2,
+                  context=sc.sentence_at(t, off2), table=True)
+        v2, why2 = sc.judge(c2, t, st)
+        self.assertNotIn("prefill", str(why2))
+
+    def test_quant_label_is_not_a_model(self):
+        import reader_agent as ra
+        text = "measured on IQ3_XXS at 4K context"
+        card = {"hardware": None, "model": "IQ3_XXS", "precision": None, "batch": None,
+                "baseline": None, "context_tokens": None, "single_stream": None,
+                "speculation": {}, "claims": [],
+                "quotes": {"model": "IQ3_XXS", "precision": None, "hardware": None,
+                           "batch": None, "baseline": None, "context_tokens": None}}
+        out, issues = ra.ground(card, text)
+        self.assertIsNone(out.get("model"), issues)
+        self.assertEqual(out.get("precision"), "IQ3_XXS")
+
+    def test_device_count_is_not_a_ratio(self):
+        import spot_check as sc
+        c = [x for x in sc.extract("On 4x Radeon AI PRO R9700 a 32K prompt reads at 2,797 tok/s") if x["kind"] == "ratio"]
+        self.assertEqual(c, [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

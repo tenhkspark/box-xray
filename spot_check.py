@@ -361,7 +361,8 @@ def detect_model_in_text(text, limit=20):
 # ---------------------------------------------------------------- 主張の抽出
 NUMRE = r"(\d[\d,]*(?:\.\d+)?)"
 PAT = [
-    ("ratio", re.compile(r"(?<![A-Za-z0-9.])" + NUMRE + r"\s*(?:×|x\b|倍)")),
+    ("ratio", re.compile(r"(?<![A-Za-z0-9.])" + NUMRE + r"\s*(?:×|x\b|倍)", re.I)),
+    ("ratio", re.compile(r"(?<![A-Za-z0-9.])(\+?\d[\d,]*(?:\.\d+)?)\s*%\s*\)?\s*(?:faster|boost|speedup|speed-?up|improvement|高速|向上|改善)", re.I)),
     ("toks", re.compile(NUMRE + r"\s*(?:tok/s|tokens?/s|tok/sec|tokens?\s+per\s+second|tps|トークン/秒)", re.I)),
     ("toks", re.compile(r'"?tokens?_per_sec"?\s*:\s*(' + NUMRE[1:-1] + r')')),
     ("ctx", re.compile(NUMRE + r"\s*(k|K|M|万)?\s*(?:tokens?|トークン|文脈|context)", re.I)),
@@ -461,6 +462,8 @@ def extract(text):
     for kind, pat in PAT:
         for m in pat.finditer(text):
             num = float(m.group(1).replace(",", ""))
+            if kind == "ratio" and "%" in m.group(0):
+                num = 1.0 + num / 100.0      # 「+40% boost」は 1.4倍として扱う
             if kind == "ctx" and m.start() > 0 and re.match(r"[\d,]", text[m.start() - 1]):
                 continue          # 「20,352」の一部を別の数として拾わない
             if kind == "ratio":
@@ -468,7 +471,7 @@ def extract(text):
                     continue          # 「13,160 × 256」は掛け算
                 after = text[m.end():m.end() + 18].lower()
                 before = text[max(0, m.start() - 3):m.start()].lower()
-                if re.match(r"\s*(nvidia|gpu|h100|h200|a100|b200|spark|rtx)", after):
+                if re.match(r"\s*(nvidia|gpu|h100|h200|a100|b200|spark|rtx|rx|radeon|arc|instinct|gb10)", after):
                     continue          # 装置数の「1x H200」は倍率ではない
                 if num == 1 and before.strip() == "":
                     continue
@@ -563,8 +566,8 @@ def is_batched(s):
     for m in re.finditer(r"[×x]\s*(\d{1,3})\b", s):
         if int(m.group(1)) >= 2:
             return True
-    for m in re.finditer(r"(?<![a-zA-Z])(?:c|b)\s*=?\s*(\d{1,3})(?!\d)", s, re.I):
-        if int(m.group(1)) >= 2:
+    for m in re.finditer(r"(?<![A-Za-z0-9])-[bc]\s+(\d{1,3})(?!\d)|(?<![A-Za-z0-9])[bc]\s*=\s*(\d{1,3})(?!\d)", s, re.I):
+        if int(m.group(1) or m.group(2)) >= 2:
             return True
     return False
 
@@ -738,8 +741,11 @@ def judge(c, text, st, bits="bf16"):
         single_near = sd is not None and (ad is None or sd < ad)   # 近い方が勝つ
         if not single_near and (ad is not None or (c.get("table") and AGGREGATE.search(c.get("context") or ""))):
             return "判定不能", i18n.t("同時実行の合計値（1ストリームの速度ではない）")
-        if re.search(r"prefill|プロンプト処理|TTFT|prompt tokens",
-                     text[max(0, c["offset"] - 160):c["offset"] + 40], re.I):
+        sent = sentence_at(text, off, 90)
+        col = table_col_kind(text, off)
+        prefill_hit = col == "prompt" or (col != "decode" and re.search(
+            r"prefill|プロンプト処理|TTFT|prompt", sent, re.I) and not re.search(r"\bdecode\b", sent, re.I))
+        if prefill_hit:
             return "判定不能", i18n.t("prefillの処理速度で、decodeの帯域上限とは別物")
         if st and not st.get("w"):
             return "判定不能", i18n.t("重みが不明（実測のKVしか無い）ので、帯域の上限が出せない")
@@ -1354,13 +1360,16 @@ def drop_bare_token_ctx(claims, text):
             clause = text[ls + 1: min(le_cands) if le_cands else len(text)]
             rel = off - (ls + 1)
             near = clause[max(0, rel - 25):rel + 35]
+            line = line_at(text, off)
+            if "|" in line and re.search(r"prompt\s*\(", line, re.I):
+                continue        # 表の見出し「Prompt (4K tokens)」は主張ではない
             if CTX_EXCL.search(near) or not CTX_WORD.search(near):
                 continue
         out.append(c)
     return out
 
 
-UNIT_RANK = {"toks": 5, "time": 4, "kv": 3, "pct": 3, "ctx": 2}
+UNIT_RANK = {"ratio": 6, "toks": 5, "time": 4, "kv": 3, "pct": 3, "ctx": 2}
 
 
 def dedupe_overlapping(claims):
@@ -1368,11 +1377,20 @@ def dedupe_overlapping(claims):
     def rank(c):
         return (UNIT_RANK.get(c["kind"], 0), len(c.get("quote") or ""))
 
+    ratios = [x for x in claims if x["kind"] == "ratio"]
+    claims = [x for x in claims if not (
+        x["kind"] == "pct" and any(
+            abs(int(x.get("offset", 0)) - int(r.get("offset", 0))) <= 2
+            and abs(float(x["value"]) / 100.0 + 1.0 - float(r["value"])) < 1e-6
+            for r in ratios))]
     kept = []
     for c in sorted(claims, key=rank, reverse=True):
         a0, a1 = int(c.get("offset", 0)), int(c.get("offset", 0)) + len(c.get("quote") or "")
         dup = False
         for k in kept:
+            if (c.get("quote") or "") == (k.get("quote") or "") and c["kind"] == k["kind"]:
+                dup = True           # 同じ quote から範囲の両端を2件と数えない
+                break
             if round(float(c["value"]), 6) != round(float(k["value"]), 6):
                 continue
             b0, b1 = int(k.get("offset", 0)), int(k.get("offset", 0)) + len(k.get("quote") or "")
@@ -1382,6 +1400,34 @@ def dedupe_overlapping(claims):
         if not dup:
             kept.append(c)
     return kept
+
+
+def table_col_kind(text, off):
+    """表の行なら、列見出し（Prompt/Decode）から種類を返す。"""
+    ls = text.rfind("\n", 0, off) + 1
+    le = text.find("\n", off)
+    line = text[ls: le if le >= 0 else len(text)]
+    if line.count("|") < 2:
+        return None
+    col = line[:off - ls].count("|")
+    pos = ls
+    for _ in range(8):
+        nl = text.rfind("\n", 0, max(0, pos - 1))
+        newpos = nl + 1 if nl >= 0 else 0
+        if newpos == pos:
+            break
+        pos = newpos
+        h = text[pos: text.find("\n", pos)]
+        if "|" in h and re.search(r"prompt|decode", h, re.I):
+            cells = h.split("|")
+            if col < len(cells):
+                c = cells[col]
+                if re.search(r"prompt", c, re.I):
+                    return "prompt"
+                if re.search(r"decode", c, re.I):
+                    return "decode"
+            return None
+    return None
 
 
 def is_truncated(text):
