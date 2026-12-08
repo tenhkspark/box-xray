@@ -362,7 +362,7 @@ def detect_model_in_text(text, limit=20):
 NUMRE = r"(\d[\d,]*(?:\.\d+)?)"
 PAT = [
     ("ratio", re.compile(r"(?<![A-Za-z0-9.])" + NUMRE + r"\s*(?:×|x\b|倍)")),
-    ("toks", re.compile(NUMRE + r"\s*(?:tok/s|tokens/s|tok/sec|トークン/秒)")),
+    ("toks", re.compile(NUMRE + r"\s*(?:tok/s|tokens?/s|tok/sec|tokens?\s+per\s+second|tps|トークン/秒)", re.I)),
     ("toks", re.compile(r'"?tokens?_per_sec"?\s*:\s*(' + NUMRE[1:-1] + r')')),
     ("ctx", re.compile(NUMRE + r"\s*(k|K|M|万)?\s*(?:tokens?|トークン|文脈|context)", re.I)),
     ("kv", re.compile(r"(?:KV|キャッシュ|KVキャッシュ)[^。\n]{0,24}?" + NUMRE + r"\s*%")),
@@ -392,7 +392,7 @@ def sentence_at(text, pos, window=110):
     return re.sub(r"\s+", " ", frag).strip()
 
 
-UNIT_TOKS = re.compile(r"tok/s|tokens?/s", re.I)
+UNIT_TOKS = re.compile(r"tok/s|tokens?/s|tokens?\s+per\s+second|\btps\b", re.I)
 CELLNUM = re.compile(r"^(\d[\d,]*(?:\.\d+)?)$")
 
 
@@ -721,7 +721,22 @@ def judge(c, text, st, bits="bf16"):
         return "判定不能", i18n.t("モデルの config が無い")
     if k == "toks":
         win = text[max(0, c["offset"] - 120):c["offset"] + 120]
-        if AGGREGATE.search(line_at(text, c["offset"])) or AGGREGATE.search(c["context"] if c.get("table") else ""):
+        off = int(c["offset"])
+        near = text[max(0, off - 70):off + 70]
+        rel = off - max(0, off - 70)
+        left = re.split(r"[*\n•;]", near[:rel])[-1]
+        right = re.split(r"[*\n•;]", near[rel:])[0]
+        clause = left + right          # 箇条書きの同じ項目の中だけを見る
+        cstart = off - len(left)
+
+        def _dist(rx):
+            ds = [abs(cstart + m.start() - off) for m in rx.finditer(clause)]
+            return min(ds) if ds else None
+
+        SINGLE = re.compile(r"single[- ]user|per[- ]user|single[- ]stream|1ユーザ|単体(?:の)?(?:実行|速度)?|1本", re.I)
+        sd, ad = _dist(SINGLE), _dist(AGGREGATE)
+        single_near = sd is not None and (ad is None or sd < ad)   # 近い方が勝つ
+        if not single_near and (ad is not None or (c.get("table") and AGGREGATE.search(c.get("context") or ""))):
             return "判定不能", i18n.t("同時実行の合計値（1ストリームの速度ではない）")
         if re.search(r"prefill|プロンプト処理|TTFT|prompt tokens",
                      text[max(0, c["offset"] - 160):c["offset"] + 40], re.I):
@@ -730,7 +745,7 @@ def judge(c, text, st, bits="bf16"):
             return "判定不能", i18n.t("重みが不明（実測のKVしか無い）ので、帯域の上限が出せない")
         if re.search(r"tok/s/GiB|TPM|tokens?/GiB", c["context"], re.I):
             return "判定不能", i18n.t("メモリ効率の指標（tok/s/GiB・TPM）で、速度ではない")
-        if is_batched(c["context"]):
+        if is_batched(clause):
             return "判定不能", i18n.t("並列時の合算値で、単流の帯域上限とは別物")
         hw = detect_hw(text)
         nodes = detect_nodes(text)
@@ -1259,7 +1274,7 @@ def history_note(path, opened_now, min_posts=5, ratio=0.8):
         return None
     nums, low = 0, 0
     for t in rows:
-        if not re.search(r"\d+(?:\.\d+)?\s*(?:tok/s|tokens/s|×|x\b|倍)", t, re.I):
+        if not re.search(r"\d+(?:\.\d+)?\s*(?:tok/s|tokens?/s|tokens?\s+per\s+second|\btps\b|×|x\b|倍)", t, re.I):
             continue
         nums += 1
         flags = [ok for _, ok in disclosure(t)]
@@ -1324,10 +1339,64 @@ def usage_counts(rows):
     return cnt
 
 
-def headline(rows, model_known=True, paper=False):
+CTX_WORD = re.compile(r"context|ctx|prompt|window|文脈|トークン長", re.I)
+CTX_EXCL = re.compile(r"output|generated|generation|trained|training|corpus|price|pricing|cost|per day|/\s*day|\$", re.I)
+
+
+def drop_bare_token_ctx(claims, text):
+    """単位も文脈語も無い「N tokens」は文脈長の主張にしない（速度の言い換えなどを拾わない）。"""
+    out = []
+    for c in claims:
+        if c["kind"] == "ctx":
+            off = int(c.get("offset", 0))
+            ls = max(text.rfind(x, 0, off) for x in ("\n", ",", ";", "|", "、", "。"))
+            le_cands = [text.find(x, off) for x in ("\n", ",", ";", "|", "、", "。") if text.find(x, off) >= 0]
+            clause = text[ls + 1: min(le_cands) if le_cands else len(text)]
+            rel = off - (ls + 1)
+            near = clause[max(0, rel - 25):rel + 35]
+            if CTX_EXCL.search(near) or not CTX_WORD.search(near):
+                continue
+        out.append(c)
+    return out
+
+
+UNIT_RANK = {"toks": 5, "time": 4, "kv": 3, "pct": 3, "ctx": 2}
+
+
+def dedupe_overlapping(claims):
+    """同じ数値で quote の範囲が重なるものは1つに。単位の具体性（tok/s 等）を優先する。"""
+    def rank(c):
+        return (UNIT_RANK.get(c["kind"], 0), len(c.get("quote") or ""))
+
+    kept = []
+    for c in sorted(claims, key=rank, reverse=True):
+        a0, a1 = int(c.get("offset", 0)), int(c.get("offset", 0)) + len(c.get("quote") or "")
+        dup = False
+        for k in kept:
+            if round(float(c["value"]), 6) != round(float(k["value"]), 6):
+                continue
+            b0, b1 = int(k.get("offset", 0)), int(k.get("offset", 0)) + len(k.get("quote") or "")
+            if a0 < b1 and b0 < a1:          # 文字範囲が重なる
+                dup = True
+                break
+        if not dup:
+            kept.append(c)
+    return kept
+
+
+def is_truncated(text):
+    t = re.sub(r"\s*(?:&mdash;|—)\s*[^—]{0,80}$", "", text or "")   # 末尾の著者・日付
+    t = re.sub(r"\s*pic\.twitter\.com/\S+\s*$", "", t)            # 末尾の画像URL
+    tail = t.rstrip()[-40:]
+    return "…" in tail or tail.endswith("...")
+
+
+def headline(rows, model_known=True, paper=False, truncated=False):
     """冒頭に結論を1行。相手の欠陥と、こちらの守備範囲を混ぜない。"""
     total = len(rows)
     if not total:
+        if truncated:
+            return i18n.t("【結論】本文が途中で切れているため、判定できる型の主張が見つかりません（全文はXで）")
         return i18n.t("【結論】判定できる型の主張がありませんでした。")
     n_imp = sum(1 for _, v, _ in rows if v == "不成立")
     n_ok = sum(1 for _, v, _ in rows if v in ("あり得る", "成立"))
@@ -1436,6 +1505,8 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
     shown_model = model or (st.get("name") if st else None) or i18n.t("不明")
     print(i18n.t("出所: {kind}  /  モデル: {model}  /  重み: {bits}  /  本文 {n:,} 字").format(
         kind=kind, model=shown_model, bits=bits, n=len(text)))
+    if is_truncated(text):
+        print(i18n.t("※ 本文は途中で切れています（Xの表示上限）。切れた先の数値は判定に含みません"))
     print(i18n.t("判定の種類: 道具（自動）。手計算の検算は含まない"))
     labels = ("ハード", "モデル", "精度", "文脈", "バッチ", "基準", "投機の内訳")
     if agent_used:
@@ -1498,8 +1569,11 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
             added += 1
         if added:
             print(i18n.t("  ・エージェントが追加で読んだ主張: {n}件（逐語一致のみ）").format(n=added))
+    before_filter = len(claims)
     claims = [c for c in claims if not is_noise_claim(c)]
-    noise_n = before_n - len(claims)
+    claims = drop_bare_token_ctx(claims, text)
+    claims = dedupe_overlapping(claims)
+    noise_n = max(0, before_filter - len(claims))
     seen, rows = set(), []
     for c in claims:
         key = (c["kind"], c["value"], c["quote"])
@@ -1529,7 +1603,7 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
     rows.extend(capacity_checks(text, st))
     order = {"不成立": 0, "判定不能": 1, "あり得る": 2, "成立": 3}
     rows.sort(key=lambda r: (order.get(r[1], 9), r[0]["offset"]))
-    print(headline(rows, bool(model or (st and st.get("name"))), paper))
+    print(headline(rows, bool(model or (st and st.get("name"))), paper, is_truncated(text)))
     if tsv_path:
         with open(tsv_path, "w", encoding="utf-8") as fh:
             fh.write("verdict\tkind\tvalue\tquote\toffset\treason\tusage\n")

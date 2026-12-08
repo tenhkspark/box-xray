@@ -652,5 +652,95 @@ class TestBenchHybrid(unittest.TestCase):
         self.assertIn("条件", r.stdout)
 
 
+class TestAggregateWindow(unittest.TestCase):
+    """合計語は「その主張の近く」だけ見る。単流の数値を合計と誤認しない。"""
+
+    ST = dict(act=35e9, w=70e9, kv_tok=1e6, kv_const=0.0, max_pos=None, mla=False)
+
+    def _claim(self, text, quote, value):
+        off = text.find(quote)
+        return dict(kind="toks", quote=quote, value=value, unit="tok/s", offset=off,
+                    context=text[max(0, off - 60):off + 60])
+
+    def test_single_user_is_not_aggregate(self):
+        import spot_check as sc
+        text = ("Here's my 4x DGX Spark Recipe: * Single user: 257 tok/s median code (282 tok/s peak) "
+                "* 2,015 tok/s total aggregate across 126 concurrent users")
+        v, _ = sc.judge(self._claim(text, "257 tok/s", 257), text, self.ST)
+        self.assertNotIn("合計", str(_))
+        self.assertNotEqual(v, "判定不能")
+
+    def test_total_still_aggregate(self):
+        import spot_check as sc
+        text = ("Here's my 4x DGX Spark Recipe: * Single user: 257 tok/s median code (282 tok/s peak) "
+                "* 2,015 tok/s total aggregate across 126 concurrent users")
+        v, why = sc.judge(self._claim(text, "2,015 tok/s", 2015), text, self.ST)
+        self.assertEqual(v, "判定不能")
+        self.assertTrue("合計" in why or "合算" in why, why)
+
+
+class TestNoiseFloor(unittest.TestCase):
+    """除外ノイズの件数は負にならない（エージェントが主張を足しても）。"""
+
+    def test_noise_count_never_negative(self):
+        import subprocess
+        tool = os.path.join(os.path.dirname(__file__), "..", "spot_check.py")
+        env = dict(os.environ, CLAIM_XRAY_LANG="ja")
+        r = subprocess.run(["python3", tool, "--text", "1,856x faster. See 2026 roadmap.", "--agent", "off"],
+                           capture_output=True, text=True, timeout=120, env=env)
+        self.assertEqual(r.returncode, 0)
+        self.assertNotIn("除外ノイズ: -", r.stdout)
+
+
+class TestHypeForms(unittest.TestCase):
+    """宣伝の言い回し（Tokens per Second / 途中で切れた投稿）。"""
+
+    def test_tokens_per_second_and_no_duplicate(self):
+        import spot_check as sc
+        t = "Qwen3.8-27B at an Incredible 845 Tokens per Second"
+        c = sc.dedupe_overlapping(sc.drop_bare_token_ctx(sc.extract(t), t))
+        kinds = [x["kind"] for x in c]
+        self.assertEqual(kinds.count("toks"), 1, c)
+        self.assertNotIn("ctx", kinds, c)
+
+    def test_bare_tokens_is_not_ctx(self):
+        import spot_check as sc
+        c = sc.extract("845 Tokens per Second")
+        self.assertEqual([x for x in sc.drop_bare_token_ctx(c, "845 Tokens per Second") if x["kind"] == "ctx"], [])
+
+    def test_output_tokens_are_not_context(self):
+        import spot_check as sc
+        t = "128k context, output 512 tokens, 5 tok/s"
+        c = sc.drop_bare_token_ctx(sc.extract(t), t)
+        self.assertEqual([x["value"] for x in c if x["kind"] == "ctx"], [128.0], c)
+
+    def test_pricing_tokens_are_not_context(self):
+        import spot_check as sc
+        t = "1M tokens for $0.50"
+        c = sc.drop_bare_token_ctx(sc.extract(t), t)
+        self.assertEqual([x for x in c if x["kind"] == "ctx"], [])
+
+    def test_aggregate_vs_single_in_one_bullet(self):
+        import spot_check as sc
+        st = dict(act=35e9, w=70e9, kv_tok=1e6, kv_const=0.0, max_pos=None, mla=False)
+        t = "2,015 tok/s aggregate across 126 users vs 257 tok/s single user"
+        c1 = dict(kind="toks", quote="2,015 tok/s", value=2015, unit="tok/s", offset=0, context=t)
+        c2 = dict(kind="toks", quote="257 tok/s", value=257, unit="tok/s", offset=t.find("257 tok/s"), context=t)
+        v1, w1 = sc.judge(c1, t, st)
+        self.assertEqual(v1, "判定不能")
+        self.assertTrue("合計" in str(w1) or "合算" in str(w1), w1)
+        v2, w2 = sc.judge(c2, t, st)
+        self.assertNotIn("合算", str(w2))
+        self.assertNotIn("合計", str(w2))
+
+    def test_truncated_post_is_flagged(self):
+        import subprocess
+        tool = os.path.join(os.path.dirname(__file__), "..", "spot_check.py")
+        env = dict(os.environ, CLAIM_XRAY_LANG="ja")
+        r = subprocess.run(["python3", tool, "--text", "New engine is here … pic.twitter", "--agent", "off"],
+                           capture_output=True, text=True, timeout=120, env=env)
+        self.assertIn("途中で切れて", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
