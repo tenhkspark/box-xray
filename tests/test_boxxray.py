@@ -802,5 +802,26 @@ class TestTableColumnsAndQuant(unittest.TestCase):
         self.assertEqual(c, [])
 
 
+class TestMetaAndOcr(unittest.TestCase):
+    """サイズ/メモリは判定対象外として別行。OCR不能は例外を出さない。"""
+
+    def test_meta_line(self):
+        import subprocess
+        tool = os.path.join(os.path.dirname(__file__), "..", "spot_check.py")
+        env = dict(os.environ, CLAIM_XRAY_LANG="ja")
+        r = subprocess.run(["python3", tool, "--text", "Qwen3 0.6B on a 32GB card at 10 tok/s", "--agent", "off"],
+                           capture_output=True, text=True, timeout=120, env=env)
+        self.assertIn("メタ情報", r.stdout)
+        self.assertIn("サイズ 1件", r.stdout)
+
+    def test_ocr_missing_is_clean(self):
+        import subprocess
+        tool = os.path.join(os.path.dirname(__file__), "..", "spot_check.py")
+        env = dict(os.environ, CLAIM_XRAY_LANG="ja")
+        r = subprocess.run(["python3", tool, "--image", "/nope/x.png"], capture_output=True, text=True, timeout=120, env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

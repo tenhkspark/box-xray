@@ -64,6 +64,8 @@ Only the *reading* of numbers is assisted; **the verdict comes from the machine'
 - `bench_ledger.py` uses the same condition card (the agent reads table captions and headers; the machine compares).
 - **Cut-off posts**: when X truncates the text, the tool prints "the text is cut off" and does not judge numbers beyond the cutoff.
 - **Duplicate numbers**: if the same number is captured twice, only the one with the more specific unit (e.g., tok/s) is kept.
+- **Metadata**: model sizes (35B, 0.6B) and memory figures (32GB) are counted on a separate "metadata (not judged)" line and are never used in the speed verdict.
+- **No OCR**: when given an image and no OCR is available, it prints "pass the text with --text" and exits without judging (no traceback).
 - **PDF limits**: two-column layouts mix the reading order, and table cells lose their pairing with numbers in text extraction. Superscripts (10^3) can flatten to `103`; those are annotated (`likely a flattened power of ten`) and never judged automatically. Verify the main tables by hand and cite the table and conditions.
 - **One-line summary** at the end: `■ Summary: verdict | weights GB/node | offload | ceiling tok/s | measurement (ratio, mechanism, documented)`.
 

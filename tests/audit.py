@@ -15,13 +15,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import spot_check as sc  # noqa: E402
 
+SIZE_MEM = re.compile(r"(?<![A-Za-z0-9.])(\d[\d,]*(?:\.\d+)?)\s*(B(?![A-Za-z0-9-])|GB|GiB|MB|TB)\b", re.I)
+
 CTX_LEN = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)\s*(k|K|m|M|万)\s*(?:tokens?|context|文脈|ctx)", re.I)
 
 # 判定に使う型（速度の倍率・tok/s・%）だけを全数監査の対象にする。
 # モデルサイズ(35B)・メモリ(32GB)・量子化は主張ではないので対象外（別の検査で見る）。
 NUM_WITH_UNIT = re.compile(
     r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)\s*"
-    r"(tok/s|tokens?/s|tokens?\s+per\s+second|tokens?\s+a\s+second|tps|×|x\b|X\b|倍|%)",
+    r"(tok/s|t/s|tokens?/s|tokens?\s+per\s+second|tokens?\s+a\s+second|tps|トークン/秒|字/秒|tok/秒|"
+    r"×|x\b|X\b|倍|%)",
     re.I)
 
 
@@ -112,6 +115,22 @@ def main():
                 examples.setdefault(_key, []).append("[" + name[-28:] + "] " + _ctx)
     print(f"context-length spans {ctx_total}  explained {ctx_hit}  skipped {ctx_skip}  "
           f"unexplained {ctx_total - ctx_hit - ctx_skip}")
+
+    sm_total = sm_hit = 0
+    for name, t in texts:
+        claims = sc.dedupe_overlapping(sc.drop_bare_token_ctx(sc.extract(t), t))
+        spans = [(c["offset"], c["offset"] + len(c.get("quote") or "")) for c in claims]
+        for m in SIZE_MEM.finditer(t):
+            sm_total += 1
+            a, b = m.start(), m.end()
+            if any(s0 <= a < s1 or s0 < b <= s1 for s0, s1 in spans):
+                sm_hit += 1
+            else:
+                _key = "size/mem:" + (m.group(2) or "").lower()
+                misses[_key] += 1
+                _ctx = re.sub(r"\s+", " ", t[max(0, a - 25):b + 15])[:80]
+                examples.setdefault(_key, []).append("[" + name[-28:] + "] " + _ctx)
+    print(f"size/memory spans {sm_total}  explained {sm_hit}  unexplained {sm_total - sm_hit}")
 
     print("\n== unexplained by unit (top 25) ==")
     for u, n in misses.most_common(25):

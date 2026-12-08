@@ -363,12 +363,14 @@ NUMRE = r"(\d[\d,]*(?:\.\d+)?)"
 PAT = [
     ("ratio", re.compile(r"(?<![A-Za-z0-9.])" + NUMRE + r"\s*(?:×|x\b|倍)", re.I)),
     ("ratio", re.compile(r"(?<![A-Za-z0-9.])(\+?\d[\d,]*(?:\.\d+)?)\s*%\s*\)?\s*(?:faster|boost|speedup|speed-?up|improvement|高速|向上|改善)", re.I)),
-    ("toks", re.compile(NUMRE + r"\s*(?:tok/s|tokens?/s|tok/sec|tokens?\s+(?:per|a)\s+second|tps|トークン/秒)", re.I)),
+    ("toks", re.compile(NUMRE + r"\s*(?:tok/s|t/s|tokens?/s|tok/sec|tokens?\s+(?:per|a)\s+second|tps|トークン/秒|字/秒|tok/秒)", re.I)),
     ("toks", re.compile(r'"?tokens?_per_sec"?\s*:\s*(' + NUMRE[1:-1] + r')')),
     ("ctx", re.compile(NUMRE + r"\s*(k|K|M|万)?\s*(?:tokens?|トークン|文脈|context|ctx|上下文|컨텍스트|문맥)", re.I)),
     ("kv", re.compile(r"(?:KV|キャッシュ|KVキャッシュ)[^。\n]{0,24}?" + NUMRE + r"\s*%")),
     ("pct", re.compile(NUMRE + r"\s*%")),
     ("time", re.compile(NUMRE + r"\s*(ms|ミリ秒|秒|\bs\b)")),
+    ("size", re.compile(r"(?<![A-Za-z0-9.])(\d[\d,]*(?:\.\d+)?)\s*B(?![A-Za-z0-9-])", re.I)),
+    ("mem", re.compile(r"(?<![A-Za-z0-9.])(\d[\d,]*(?:\.\d+)?)\s*(?:GB|GiB|MB|TB)\b", re.I)),
 ]
 
 BENCH_WORDS = ("MMLU", "GPQA", "AIME", "LiveCodeBench", "Codeforces", "HLE", "BBEH",
@@ -1495,7 +1497,12 @@ def headline(rows, model_known=True, paper=False, truncated=False):
 def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False, image=None, tsv_path=None, table=False, agent="auto", history=None, verbose=False):
     EXTRACT.update(tool="", warn=False)
     if image:
-        kind, text, model = "image", ocr_image(image), None
+        try:
+            kind, text, model = "image", ocr_image(image), None
+        except (FileNotFoundError, RuntimeError, OSError) as e:
+            print(i18n.t("OCRを使えません: {e}").format(e=str(e)[:200]))
+            print(i18n.t("代わりに --text で本文を渡してください（判定は行っていません）"))
+            return 2
     elif text_override:
         kind, text, model = "text", text_override, None
     elif url:
@@ -1621,6 +1628,8 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
     claims = [c for c in claims if not is_noise_claim(c)]
     claims = drop_bare_token_ctx(claims, text)
     claims = dedupe_overlapping(claims)
+    meta = [c for c in claims if c["kind"] in ("size", "mem")]
+    claims = [c for c in claims if c["kind"] not in ("size", "mem")]
     noise_n = max(0, before_filter - len(claims))
     seen, rows = set(), []
     for c in claims:
@@ -1691,6 +1700,9 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
         for label, n in rc:
             print(i18n.t("  ・{label}: {n}件").format(label=i18n.t(label), n=n))
     n_imp = sum(1 for _, v, _ in rows if v == "不成立")
+    if meta:
+        print("\n" + i18n.t("メタ情報（判定対象外）: サイズ {a}件 / メモリ {b}件").format(
+            a=sum(1 for c in meta if c["kind"] == "size"), b=sum(1 for c in meta if c["kind"] == "mem")))
     print("\n" + i18n.t("主張 {total} 件: 不成立 {imp} / 判定不能 {unk}").format(
         total=len(rows), imp=n_imp, unk=sum(1 for _, v, _ in rows if v == '判定不能')))
     print(i18n.t("--- ここまで自動出力（spot_check / 本文抽出: {tool} / 除外ノイズ: {n}件）---").format(
