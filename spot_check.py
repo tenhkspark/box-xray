@@ -29,7 +29,8 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import i18n  # noqa: E402
-import model_xray as mx  # noqa: E402
+import model_xray as mx
+import reader_agent as ra  # noqa: E402
 
 
 # ---------------------------------------------------------------- 取得
@@ -84,6 +85,7 @@ def strip_html(html):
 
 
 EXTRACT = {"tool": "", "warn": False}
+CARD_OPEN = None   # エージェントが読み取った条件の開示数（run ごとに設定）
 
 
 def pdf_quality(t):
@@ -360,7 +362,7 @@ BENCH_WORDS = ("MMLU", "GPQA", "AIME", "LiveCodeBench", "Codeforces", "HLE", "BB
                "Tau2", "MRCR", "IFEval", "HumanEval", "SWE-bench", "MMMU", "GSM8K")
 HW_WORDS = {"RTX PRO 6000": "rtxpro6000", "PRO 6000": "rtxpro6000",
             "H200": "h200", "H100": "h100", "B200": "b200", "A100": "a100",
-            "5090": "rtx5090", "4090": "rtx4090", "3090": "rtx3090", "5080": "rtx5080", "5070 Ti": "rtx5070ti", "Strix Halo": "strixhalo",
+            "5090": "rtx5090", "4090": "rtx4090", "3090": "rtx3090", "5080": "rtx5080", "5070Ti": "rtx5070ti", "5070 Ti": "rtx5070ti", "Strix Halo": "strixhalo",
             "GB10": "gb10", "Spark": "gb10", "M3 Ultra": "m3ultra", "M4 Max": "m4max"}
 
 
@@ -512,6 +514,25 @@ AGGREGATE = re.compile(r"aggregate|\btotal\b|combined|合計|合算|across\s+\d+
 MOD_WEIGHTS = re.compile(r"abliterat|EXL3|\bbpw\b|MXFP4|GGUF|Q[2-8]_[K0]|AWQ|GPTQ", re.I)
 
 
+DISCLOSE = (
+    ("hw", r"rtx|h100|h200|b200|a100|gb10|spark|m4 max|m3 ultra|strix|5070|5080|5090|4090|3090|gpu"),
+    ("model", r"qwen|llama|gemma|deepseek|glm|mistral|mixtral|phi|step|inkling|laguna"),
+    ("precision", r"q4|q5|q8|fp8|fp4|nvfp4|bf16|int4|int8|awq|gptq|exl3|bpw"),
+    ("context", r"\d+\s*(?:k|m|万)?\s*(?:token|tokens|ctx|context|文脈)"),
+    ("batch", r"batch|bs\s*\d|concurren|並列|同時|streams?"),
+    ("baseline", r"vllm|sglang|llama\.cpp|than\s+\w+|vs\.?|compared|比べて|より|previous|前版"),
+    ("spec_breakdown", r"acceptance|受理率|accepted|draft.*\d|\d+.*draft|tokens?/step|num_speculative"),
+)
+
+
+def disclosure(text):
+    """数字を「条件つきで使えるか」の開示。大きさではなく、条件が書かれているかを見る。"""
+    t = text or ""
+    got = []
+    for key, rx in DISCLOSE:
+        got.append((key, bool(re.search(rx, t, re.I))))
+    return got
+
 def undisclosed_weights(c, text):
     """計測の重みが公式の配布物と違うのに、その主張の近くに書かれていない時だけ返す。"""
     m = MOD_WEIGHTS.search(text)
@@ -557,8 +578,9 @@ def detect_nodes(text):
 
 
 def detect_hw(text):
+    t = re.sub(r"\s+", "", (text or "").lower())
     for k, hw in HW_WORDS.items():
-        if k.lower() in text.lower():
+        if re.sub(r"\s+", "", k.lower()) in t:
             return hw
     return None
 
@@ -574,8 +596,13 @@ def judge(c, text, st, bits="bf16"):
         near_all = text[max(0, off - 20):off + len(c["quote"]) + 14].lower()
         if any(w in near_all for w in ("ttft", "first token", "最初の出力", "初回の出力")):
             return "判定不能", i18n.t("TTFT/prefillの倍率で、帯域モデル（decode前提）の適用外")
-        speed = any(w in near_all for w in ("速度", "速く", "高速", "speed", "faster", "tok/s"))
-        mem = any(w in near_all for w in ("文脈", "context", "kv", "メモリ", "memory", "効率"))
+        sent = (sentence_at(text, off, 120) or line_at(text, off) or "").lower()
+        scope = sent + " " + near_all
+        speed = any(w in scope for w in ("速度", "速く", "高速", "speed", "faster", "tok/s", "throughput"))
+        mem = any(w in scope for w in ("文脈", "context", "kv", "メモリ", "memory", "効率"))
+        # 速度の比で相手が別エンジンなら、この式では検算できない（条件が書かれていても同じ）
+        if speed and re.search(r"vllm|sglang|llama\.cpp|lmdeploy|tensorrt|trt-llm", scope, re.I):
+            return "判定不能", i18n.t("エンジン間の比較で、同一モデル・同一条件の実測が要る（この式の対象外）")
         wide = text[max(0, off - 120):off + len(c["quote"]) + 60].lower()
         speed_near = re.search(r"faster|speed|tok/s|throughput|高速", text[max(0, off - 60):off + 80], re.I)
         if speed_near:
@@ -586,6 +613,13 @@ def judge(c, text, st, bits="bf16"):
             if not speed25 and re.search(r"ppl|perplexity|accuracy|精度|正解率", tight, re.I):
                 return "判定不能", i18n.t("品質（PPL等）の比で、速度の比ではない")
         if mem and not speed:
+            # 「みんなより2倍」のような比較は、相手も条件も無いので値として使えない
+            if re.search(r"than (?:everyone|everybody|all|any|others?|the rest)|みんな|他社|あらゆる|every other", scope):
+                return "判定不能", i18n.t("比較対象が不明（「みんなより」は基準にならない）")
+            cond = re.search(r"context|文脈|batch|バッチ|precis|精度|fp8|bf16|nvfp4|int4|quant|同一|identical|same setting|条件", scope)
+            base = re.search(r"vllm|sglang|llama\.cpp|than\s+[\w.-]+|vs\.?|より|previous|前版", scope)
+            if not (cond and base):
+                return "判定不能", i18n.t("比較の条件（相手・文脈・精度など）が書かれていない")
             return "あり得る", i18n.t("文脈・メモリ側の倍率（速度の主張ではない）。KV削減の範囲内なら矛盾しない")
         if re.search(r"gqa|mtp|verify|re-?read|再読|offload|ホスト", text[max(0, off - 200):off + 200], re.I):
             return "判定不能", i18n.t("KV削減以外の効果（GQA共有・MTPの再読・オフロード）を含む主張で、この式の範囲外")
@@ -621,6 +655,9 @@ def judge(c, text, st, bits="bf16"):
             me = st["repo"].split("/")[-1].lower()
             if not any(f.lower() in me for f in fams):
                 return "判定不能", i18n.t("別モデルの速度比（この文書で特定したモデルと一致しない）")
+        # エンジン間の比較は、この式（同一モデルの帯域）で検算できない。条件が書かれていても同じ
+        if re.search(r"vllm|sglang|llama\.cpp|lmdeploy|tensorrt|trt-llm|engine|エンジン", scope, re.I):
+            return "判定不能", i18n.t("エンジン間の比較で、同一モデル・同一条件の実測が要る（この式の対象外）")
         if not re.search(r"KV|cache|キャッシュ|量子化|quant|offload|オフロード|精度|precision", near, re.I):
             return "判定不能", i18n.t("エンジン間の速度比で、KVの式の対象外（同じ条件での比較が要る）")
         w = st["w"]
@@ -679,6 +716,9 @@ def judge(c, text, st, bits="bf16"):
             return "判定不能", i18n.t("ハードが書かれていない（帯域の上限が出せない）")
         thr = mx.HW[hw]["bw"] * nodes / (st["w"] / 1e9)
         SPEC = r"drafter|DSpark|DFlash|MTP|speculative|投機|draft model"
+        # 投機の名前だけ書いて受理率・draft長の数字が無い場合は、上限以内でも「使える」にしない
+        if re.search(SPEC, c["context"] + " " + win, re.I) and not re.search(DISCLOSE[6][1], text, re.I):
+            return "判定不能", i18n.t("投機（drafter）の名前だけで、受理率・draft長の数字が無い。この数値をそのまま使えない")
         if c["value"] > thr * 1.2 and re.search(SPEC, c["context"] + " " + win, re.I):
             return "判定不能", i18n.t("投機（drafter）を含む値で、倍率・受入率の内訳が書かれていない")
         if c["value"] > thr * 1.2 and re.search(SPEC, text, re.I):
@@ -695,6 +735,9 @@ def judge(c, text, st, bits="bf16"):
             if c["value"] <= thr_i4:
                 return "判定不能", (i18n.t("bf16/fp8の上限を超えるが、int4なら上限{v1:.0f}。本文に精度が書かれていない").format(v1=thr_i4))
             return "不成立", i18n.t("{v1} の理論上限は int4 でも {v2:.1f} tok/s").format(v1=mx.HW[hw]['name'], v2=thr_i4)
+        opened = CARD_OPEN if CARD_OPEN is not None else sum(1 for _, ok in disclosure(text) if ok)
+        if opened < 4:
+            return "判定不能", i18n.t("条件の開示が {n}/7。数字だけでは使えない（ハード・精度・文脈・バッチ・基準）").format(n=opened)
         return "あり得る", i18n.t("理論上限 {v1:.1f} tok/s 以内").format(v1=thr)
     if k == "kv":
         return "あり得る", i18n.t("KV削減の主張自体は矛盾しない（速度効果は交差文脈次第）")
@@ -1167,13 +1210,35 @@ REASON_CLASSES = (
     ("トイモデルの値", r"トイモデル|(?i:toy model)|玩具模型|토이 모델"),
     ("品質の比（速度ではない）", r"品質（PPL|(?i:quality ratio)|(?i:ppl)|质量之比|质量比|품질 비율"),
     ("ファイルサイズの記載不一致", r"does not match the actual file|実ファイル合計.*一致しない|与文件合计.*不一致|파일 합계.*일치하지 않음"),
-    ("投機的デコードを含む", r"投機的デコード|speculative decoding|投机解码|투기적 디코딩"),
+    ("投機的デコードを含む", r"投機|投机|추측|투기|drafter|speculat"),
     ("MLAのKVは式の外", r"MLAのKVはこの式の対象外|MLA KV is outside this formula|MLA 的 KV 不适用本式|MLA의 KV는 이 식의 대상 밖"),
     ("KV・重みが不明", r"^KV・重みが不明|重みが不明|weights unknown|KV size unknown|KV or weights unknown|KV·权重不明|KV·가중치 불명"),
     ("独自指標", r"独自指標|(?i:proprietary metric)|独有指标|독자 지표"),
 )
 
 
+
+def history_note(path, opened_now, min_posts=5, ratio=0.8):
+    """ユーザーが手で用意した過去投稿の jsonl から、数値投稿のうち条件未記載の割合を数える。
+
+    形式: 1行1投稿 {"text": "..."} または {"text": ..., "id": ...}
+    出力は「分母と分子の事実」だけ。アカウントの評価語は出さない。
+    """
+    import json as _json
+    try:
+        rows = [(_json.loads(l) or {}).get("text") or "" for l in open(path, encoding="utf-8") if l.strip()]
+    except Exception:
+        return None
+    nums, low = 0, 0
+    for t in rows:
+        if not re.search(r"\d+(?:\.\d+)?\s*(?:tok/s|tokens/s|×|x\b|倍)", t, re.I):
+            continue
+        nums += 1
+        if sum(1 for _, ok in disclosure(t) if ok) < 4:
+            low += 1
+    if opened_now >= 4 or nums < min_posts or (low / nums) < ratio:
+        return None
+    return i18n.t("直近の数値投稿 {m}件中 {k}件で検証条件が未記載（この投稿も未記載）").format(m=nums, k=low)
 
 def nothing_report(text):
     """判定できる主張が0件のとき、何を見て何を捨てたかを出す（無言で終わらせない）。"""
@@ -1280,7 +1345,7 @@ def headline(rows, model_known=True, paper=False):
         total=total, pos=n_pos, maybe=n_maybe, unk=n_unk)
 
 
-def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False, image=None, tsv_path=None, table=False):
+def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False, image=None, tsv_path=None, table=False, agent="auto", history=None):
     EXTRACT.update(tool="", warn=False)
     if image:
         kind, text, model = "image", ocr_image(image), None
@@ -1330,10 +1395,31 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
         except Exception:
             st = None
 
+    card, agent_issues, agent_used = {}, [], False
+    if agent != "off" and (agent == "on" or ra.available()):
+        card, agent_issues, agent_used = ra.read(text)
+    global CARD_OPEN
+    CARD_OPEN = sum(1 for x in ra.opened(card) if x) if agent_used else None
+
     shown_model = model or (st.get("name") if st else None) or i18n.t("不明")
     print(i18n.t("出所: {kind}  /  モデル: {model}  /  重み: {bits}  /  本文 {n:,} 字").format(
         kind=kind, model=shown_model, bits=bits, n=len(text)))
     print(i18n.t("判定の種類: 道具（自動）。手計算の検算は含まない"))
+    labels = ("ハード", "モデル", "精度", "文脈", "バッチ", "基準", "投機の内訳")
+    if agent_used:
+        flags = ra.opened(card)
+        xs = " ".join(i18n.t(l) + ("○" if ok else "×") for l, ok in zip(labels, flags))
+        print(i18n.t("■ 開示: {xs}（条件の開示 {n}/7・エージェント読取）").format(xs=xs, n=sum(1 for x in flags if x)))
+        if agent_issues:
+            print(i18n.t("  ・逐語で確認できず捨てた項目: {n}件").format(n=len(agent_issues)))
+    else:
+        disc = disclosure(text)
+        xs = " ".join(i18n.t(l) + ("○" if ok else "×") for l, (_, ok) in zip(labels, disc))
+        print(i18n.t("■ 開示: {xs}（条件の開示 {n}/7）").format(xs=xs, n=sum(1 for _, ok in disc if ok)))
+    if history:
+        note = history_note(history, sum(1 for _, ok in disclosure(text) if ok))
+        if note:
+            print("  " + note)
     if EXTRACT.get("warn"):
         print(i18n.t("⚠ 段組み・表崩れの疑い（本文抽出: {tool}）。数値と語の対応が崩れている可能性がある")
               .format(tool=EXTRACT.get("tool") or i18n.t("不明")))
@@ -1352,6 +1438,19 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
             rule=len(claims), llm=len(extra), added=len(added)))
         claims = claims + added
     before_n = len(claims)
+    if agent_used:
+        have = {(c["kind"], round(float(c["value"]), 6)) for c in claims}
+        added = 0
+        for ac in card.get("claims", []):
+            key = (ac["kind"], round(float(ac["value"]), 6))
+            if key in have:
+                continue
+            pos = max(0, text.find(ac["quote"]))
+            claims.append(dict(kind=ac["kind"], value=float(ac["value"]), unit=ac.get("unit"),
+                               quote=ac["quote"], offset=pos, context=sentence_at(text, pos)))
+            added += 1
+        if added:
+            print(i18n.t("  ・エージェントが追加で読んだ主張: {n}件（逐語一致のみ）").format(n=added))
     claims = [c for c in claims if not is_noise_claim(c)]
     noise_n = before_n - len(claims)
     seen, rows = set(), []
@@ -1438,6 +1537,10 @@ def main():
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--model", default=None, help=i18n.t("HF repo（出所から特定できない時）"))
     ap.add_argument("--bits", default="bf16", help="bf16/fp8/int4/nvfp4")
+    ap.add_argument("--history", default=None,
+                    help="local jsonl of past posts (manual; no scraping)")
+    ap.add_argument("--agent", choices=["auto", "on", "off"], default="auto",
+                    help="reader agent for conditions (auto: use the local board if it answers)")
     ap.add_argument("--llm", action="store_true", help=i18n.t("ローカル板で拾い出しも足す"))
     ap.add_argument("--image", default=None, help=i18n.t("画像をOCRして判定する"))
     ap.add_argument("--tsv", default=None, help=i18n.t("判定をTSVで書き出す"))
@@ -1449,7 +1552,7 @@ def main():
         a.url = "https://" + a.url
     if a.text and os.path.isfile(a.text):
         a.text = open(a.text, encoding="utf-8").read()
-    return run(a.url, a.text, a.model, a.bits, a.llm, a.image, a.tsv, a.table)
+    return run(a.url, a.text, a.model, a.bits, a.llm, a.image, a.tsv, a.table, a.agent, a.history)
 
 
 if __name__ == "__main__":

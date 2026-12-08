@@ -63,7 +63,7 @@ def i18n_labels():
 
 
 def run_spot(src, lang, tsv_path):
-    args = ["python3", os.path.join(TOOL, "spot_check.py"), "--lang", lang, "--tsv", tsv_path]
+    args = ["python3", os.path.join(TOOL, "spot_check.py"), "--lang", lang, "--tsv", tsv_path, "--agent", "off"]
     if src.startswith("http"):
         args += ["--url", src]
     else:

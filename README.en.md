@@ -51,6 +51,15 @@ outside the formula, so it is reported as unknown and measurement is required.
 - **What the excess costs**: on unified memory (GB10 and friends) the bandwidth is the same, so nothing is added; host RAM over PCIe counts as 54GB/s and NVMe as 7GB/s in the ceiling.
 - **A ledger of measurements** (`measured.py`): even a recipe with no numbers can be compared if the same model, node count and hardware has been measured. The ledger lives at `~/.cache/box-xray/measured.json` (`BOXXRAY_MEASURED` overrides it).
 - **Reading the gap**: when a measurement beats the ceiling, the tool names the mechanisms that could produce the gap (speculative decoding, parallel aggregation, a quantised KV cache), filtered by the size of the gap, and reports whether the text documents them. A number posted without its mechanism ends up as `no mechanism is documented (the formula cannot explain it)`.
+## Agent assist (optional; local board by default)
+
+Only the *reading* of numbers is assisted; **the verdict comes from the machine's arithmetic alone**.
+
+- The division is fixed: the agent returns a condition card (hardware, model, precision, context, batch, baseline, speculation breakdown) and claims **with verbatim quotes**. No inference, unit conversion or quality judgement.
+- A quote that is not a substring of the text is dropped, and a number must appear inside its quote (its unit must sit next to it). Dropped items are counted in the output.
+- `--agent auto` (default): used only when the local board at `127.0.0.1:4000` answers. `--agent off` is pure machine.
+- `--history posts.jsonl`: counts the numerator and denominator of numeric posts that omit verification conditions, from posts you supply yourself. Nothing is scraped; no account scores or judgement words are printed.
+
 - **PDF limits**: two-column layouts mix the reading order, and table cells lose their pairing with numbers in text extraction. Superscripts (10^3) can flatten to `103`; those are annotated (`likely a flattened power of ten`) and never judged automatically. Verify the main tables by hand and cite the table and conditions.
 - **One-line summary** at the end: `■ Summary: verdict | weights GB/node | offload | ceiling tok/s | measurement (ratio, mechanism, documented)`.
 

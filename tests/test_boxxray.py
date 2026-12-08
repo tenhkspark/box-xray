@@ -486,5 +486,97 @@ class TestPdfPipeline(unittest.TestCase):
         self.assertTrue(txt.strip())
 
 
+class TestOmission(unittest.TestCase):
+    """宣伝の一行と正直な記載が同じ基準で扱われるか（大きさより開示）。"""
+
+    ST = {"w": 3.0e9, "act": 3.0e9, "repo": "Qwen/Qwen4-35B-A3B", "kv_tok": 0, "kv_const": 0}
+
+    def test_spec_name_without_numbers_is_not_usable(self):
+        import spot_check as sc
+        text = "RTX 5070Ti, qwen4 で500tok/s！（DFLASH, 1k token, code, Q4_XS)"
+        toks = [c for c in sc.extract(text) if c["kind"] == "toks"]
+        self.assertTrue(toks)
+        v, why = sc.judge(toks[0], text, self.ST)
+        self.assertEqual(v, "判定不能")
+        self.assertIn("投機", why)
+
+    def test_honest_engine_comparison_is_not_usable_either(self):
+        import spot_check as sc
+        text = "decode throughput on one H100 (fp8, batch 1, 4k context): 1.05x vLLM 0.6.0 under identical settings"
+        toks = [c for c in sc.extract(text) if c["kind"] == "ratio"]
+        self.assertTrue(toks)
+        v, why = sc.judge(toks[0], text, self.ST)
+        self.assertEqual(v, "判定不能")
+        self.assertIn("エンジン", why)
+
+    def test_disclosure_counts(self):
+        import spot_check as sc
+        hype = "RTX 5070Ti, qwen4 で500tok/s！（DFLASH, 1k token, code, Q4_XS)"
+        honest = "H100 fp8 batch 1 4k context: 1.05x vLLM 0.6.0 under identical settings; acceptance 2.1 tokens"
+        n_hype = sum(1 for _, ok in sc.disclosure(hype) if ok)
+        n_honest = sum(1 for _, ok in sc.disclosure(honest) if ok)
+        self.assertGreater(n_honest, n_hype)
+
+
+class TestReaderAgent(unittest.TestCase):
+    """補助エージェントは「読むだけ」。逐語で裏の取れない項目は捨てる。"""
+
+    def _llm(self, payload):
+        return lambda _p: payload
+
+    def test_grounded_card_is_used(self):
+        import json as _j
+        import reader_agent as ra
+        text = "RTX 5070Ti, qwen4 で500tok/s (DFLASH, 1k token, Q4_XS)"
+        payload = _j.dumps({"hardware": "RTX 5070Ti", "model": "qwen4", "precision": "Q4_XS",
+                            "context_tokens": 1000, "batch": None, "baseline": None,
+                            "single_stream": None,
+                            "speculation": {"named": True, "acceptance_rate": None, "draft_len": None,
+                                            "quote": "DFLASH"},
+                            "claims": [{"kind": "toks", "value": 500, "unit": "tok/s", "quote": "500tok/s"}]})
+        card, issues, used = ra.read(text, llm=self._llm(payload))
+        self.assertTrue(used)
+        self.assertEqual(sum(1 for x in ra.opened(card) if x), 4)
+        self.assertEqual(len(card["claims"]), 1)
+
+    def test_fabricated_quote_is_dropped(self):
+        import json as _j
+        import reader_agent as ra
+        text = "qwen4 で500tok/s"
+        payload = _j.dumps({"hardware": "H100", "claims": [{"kind": "toks", "value": 900, "unit": "tok/s",
+                                                             "quote": "900tok/s on H100"}]})
+        card, issues, used = ra.read(text, llm=self._llm(payload))
+        self.assertTrue(used)
+        self.assertIsNone(card.get("hardware"))
+        self.assertEqual(card["claims"], [])
+        self.assertTrue(any("not found" in i or "quote" in i for i in issues))
+
+    def test_unit_must_sit_next_to_value(self):
+        import json as _j
+        import reader_agent as ra
+        text = "we saw 500 tokens and a 7x speedup"
+        payload = _j.dumps({"claims": [{"kind": "toks", "value": 7, "unit": "tok/s", "quote": "500 tokens and a 7x speedup"}]})
+        card, issues, used = ra.read(text, llm=self._llm(payload))
+        self.assertEqual(card["claims"], [])
+
+    def test_history_note_needs_enough_posts(self):
+        import json as _j
+        import os
+        import tempfile
+        import spot_check as sc
+        rows = [{"text": "500tok/s!"}, {"text": "2x faster"}]
+        p = os.path.join(tempfile.mkdtemp(), "posts.jsonl")
+        with open(p, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(_j.dumps(r) + "\n")
+        self.assertIsNone(sc.history_note(p, opened_now=2))
+        rows = [{"text": f"{400+i}tok/s!"} for i in range(6)]
+        with open(p, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(_j.dumps(r) + "\n")
+        self.assertIsNotNone(sc.history_note(p, opened_now=2))
+        self.assertIsNone(sc.history_note(p, opened_now=5))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
