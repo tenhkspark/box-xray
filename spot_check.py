@@ -363,9 +363,9 @@ NUMRE = r"(\d[\d,]*(?:\.\d+)?)"
 PAT = [
     ("ratio", re.compile(r"(?<![A-Za-z0-9.])" + NUMRE + r"\s*(?:×|x\b|倍)", re.I)),
     ("ratio", re.compile(r"(?<![A-Za-z0-9.])(\+?\d[\d,]*(?:\.\d+)?)\s*%\s*\)?\s*(?:faster|boost|speedup|speed-?up|improvement|高速|向上|改善)", re.I)),
-    ("toks", re.compile(NUMRE + r"\s*(?:tok/s|tokens?/s|tok/sec|tokens?\s+per\s+second|tps|トークン/秒)", re.I)),
+    ("toks", re.compile(NUMRE + r"\s*(?:tok/s|tokens?/s|tok/sec|tokens?\s+(?:per|a)\s+second|tps|トークン/秒)", re.I)),
     ("toks", re.compile(r'"?tokens?_per_sec"?\s*:\s*(' + NUMRE[1:-1] + r')')),
-    ("ctx", re.compile(NUMRE + r"\s*(k|K|M|万)?\s*(?:tokens?|トークン|文脈|context)", re.I)),
+    ("ctx", re.compile(NUMRE + r"\s*(k|K|M|万)?\s*(?:tokens?|トークン|文脈|context|ctx|上下文|컨텍스트|문맥)", re.I)),
     ("kv", re.compile(r"(?:KV|キャッシュ|KVキャッシュ)[^。\n]{0,24}?" + NUMRE + r"\s*%")),
     ("pct", re.compile(NUMRE + r"\s*%")),
     ("time", re.compile(NUMRE + r"\s*(ms|ミリ秒|秒|\bs\b)")),
@@ -1345,7 +1345,7 @@ def usage_counts(rows):
     return cnt
 
 
-CTX_WORD = re.compile(r"context|ctx|prompt|window|文脈|トークン長", re.I)
+CTX_WORD = re.compile(r"context|ctx|prompt|window|chat|文脈|トークン長|上下文|컨텍스트|문맥", re.I)
 CTX_EXCL = re.compile(r"output|generated|generation|trained|training|corpus|price|pricing|cost|per day|/\s*day|\$", re.I)
 
 
@@ -1388,8 +1388,10 @@ def dedupe_overlapping(claims):
         a0, a1 = int(c.get("offset", 0)), int(c.get("offset", 0)) + len(c.get("quote") or "")
         dup = False
         for k in kept:
-            if (c.get("quote") or "") == (k.get("quote") or "") and c["kind"] == k["kind"]:
-                dup = True           # 同じ quote から範囲の両端を2件と数えない
+            if ((c.get("quote") or "") == (k.get("quote") or "") and c["kind"] == k["kind"]
+                    and a0 < int(k.get("offset", 0)) + len(k.get("quote") or "")
+                    and int(k.get("offset", 0)) < a1):
+                dup = True           # 同じ位置の同じ quote（範囲の両端）を2件と数えない
                 break
             if round(float(c["value"]), 6) != round(float(k["value"]), 6):
                 continue
