@@ -644,6 +644,12 @@ def judge(c, text, st, bits="bf16"):
             return "判定不能", i18n.t("TTFT/prefillの倍率で、帯域モデル（decode前提）の適用外")
         sent = (sentence_at(text, off, 120) or line_at(text, off) or "").lower()
         scope = sent + " " + near_all
+        _seps = "。．.,，,;；、"
+        _ls = max(text.rfind(x, 0, off) for x in _seps) + 1
+        _le_c = [text.find(x, off + len(c["quote"])) for x in _seps if text.find(x, off + len(c["quote"])) >= 0]
+        local = text[_ls: min(_le_c) if _le_c else off + len(c["quote"]) + 40]
+        if re.search(r"学習速度|学習の速度|学習スループット|training\s+speed|train\s+speed|fine-?tun|epoch", local, re.I):
+            return "判定不能", i18n.t("訓練・学習の指標（推論速度の比ではない）")
         speed = any(w in scope for w in ("速度", "速く", "高速", "speed", "faster", "tok/s", "throughput"))
         mem = any(w in scope for w in ("文脈", "context", "kv", "メモリ", "memory", "効率"))
         # 速度の比で相手が別エンジンなら、この式では検算できない（条件が書かれていても同じ）
@@ -683,6 +689,9 @@ def judge(c, text, st, bits="bf16"):
         if not st:
             return "判定不能", i18n.t("モデルが特定できない（倍率の分母が決まらない）")
         if not ctx:
+            _opened = CARD_OPEN if CARD_OPEN is not None else sum(1 for _, ok in disclosure(text) if ok)
+            if _opened < 4:
+                return "判定不能", i18n.t("速度の比だが、相手モデル・文脈・バッチ・精度・ハードが書かれていない（比較に使えない）")
             return "判定不能", i18n.t("文脈長が書かれていない（KVの寄与が決まらない）")
         near = text[max(0, c["offset"] - 200):c["offset"] + 200]
         # 「×」が速度でないもの: 同時実行数・容量・カーネル単体。ここを取り違えると誤って「不成立」にする
@@ -705,7 +714,10 @@ def judge(c, text, st, bits="bf16"):
         if re.search(r"vllm|sglang|llama\.cpp|lmdeploy|tensorrt|trt-llm|engine|エンジン", scope, re.I):
             return "判定不能", i18n.t("エンジン間の比較で、同一モデル・同一条件の実測が要る（この式の対象外）")
         if not re.search(r"KV|cache|キャッシュ|量子化|quant|offload|オフロード|精度|precision", near, re.I):
-            return "判定不能", i18n.t("エンジン間の速度比で、KVの式の対象外（同じ条件での比較が要る）")
+            opened = CARD_OPEN if CARD_OPEN is not None else sum(1 for _, ok in disclosure(text) if ok)
+            if opened < 4:
+                return "判定不能", i18n.t("速度の比だが、相手モデル・文脈・バッチ・精度・ハードが書かれていない（比較に使えない）")
+            return "判定不能", i18n.t("別モデル・別条件の速度比（同一モデルの前後比ではない。相手・条件が要る）")
         w = st["w"]
         kv = st["kv_tok"] * ctx + st["kv_const"]
         ceiling = (w + kv) / w if w else 0
@@ -820,9 +832,13 @@ def judge(c, text, st, bits="bf16"):
             return "判定不能", i18n.t("条件の開示が {n}/7。数字だけでは使えない（ハード・精度・文脈・バッチ・基準）").format(n=opened)
         return "あり得る", i18n.t("理論上限 {v1:.1f} tok/s 以内").format(v1=thr)
     if k == "kv":
+        if re.search(r"ヒット率|hit\s*rate|cache\s*hit|キャッシュヒット", c.get("context") or "", re.I):
+            return "判定不能", i18n.t("KVキャッシュのヒット率は前提条件で、KV削減や速度の主張ではない")
         return "あり得る", i18n.t("KV削減の主張自体は矛盾しない（速度効果は交差文脈次第）")
     if k == "pct":
         near = c["context"]
+        if re.search(r"ヒット率|hit\s*rate|cache\s*hit|キャッシュヒット", near, re.I):
+            return "判定不能", i18n.t("KVキャッシュのヒット率は前提条件で、KV削減や速度の主張ではない")
         hit = [b for b in BENCH_WORDS if b.lower() in near.lower()]
         if hit:
             conds = []
@@ -1506,7 +1522,7 @@ def headline(rows, model_known=True, paper=False, truncated=False):
     n_measure = sum(1 for c, v, w in rows if v == "判定不能"
                     and (c.get("kind") if isinstance(c, dict) else None) in ("toks", "pct", "time")
                     and ("重みが不明" in w or "帯域" in w or "時刻" in w))
-    if not model_known:
+    if not model_known and n_ok == 0:
         if paper and n_imp:
             return i18n.t("【未判定・矛盾のみ】矛盾 {imp}件（算術で否定できたもの）。論文モードのため残り {unk}件は未判定"
                           "（表の数値は手計算で検算し、「表N・条件」を明記する）").format(imp=n_imp, unk=n_unk)
@@ -1527,7 +1543,7 @@ def headline(rows, model_known=True, paper=False, truncated=False):
     if n_imp:
         return i18n.t("【結論】矛盾 {n_imp} 件（算術・記載の突き合わせで否定できたもの）。"
                       "判定不能 {n_unk} 件").format(n_imp=n_imp, n_unk=n_unk)
-    if not model_known:
+    if not model_known and n_ok == 0:
         return i18n.t("【結論】モデルを特定できていません（こちらの制約）。判定不能 {n_unk}/{total}。"
                       "記事の条件の有無とは別の問題です").format(n_unk=n_unk, total=total)
     if scope >= cond and scope >= max(2, total * 0.3):

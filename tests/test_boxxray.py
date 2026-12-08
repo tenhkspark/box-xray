@@ -908,5 +908,24 @@ class TestBatchCue(unittest.TestCase):
         self.assertEqual(v, "不成立", why)
 
 
+class TestTrainingRatio(unittest.TestCase):
+    """「学習速度3倍」を推論速度の比として判定しない（近接語だけで切り分ける）。"""
+
+    def test_training_speed_ratio(self):
+        import spot_check as sc
+        t = "推論速度は約8倍。学習速度も3倍以上に向上。"
+        c = [x for x in sc.extract(t) if x["kind"] == "ratio" and abs(x["value"] - 3) < 1e-6][0]
+        v, why = sc.judge(c, t, None)
+        self.assertEqual(v, "判定不能")
+        self.assertIn("訓練", why)
+
+    def test_inference_speed_is_not_training(self):
+        import spot_check as sc
+        t = "推論速度は約8倍。学習速度も3倍以上に向上。"
+        c = [x for x in sc.extract(t) if x["kind"] == "ratio" and abs(x["value"] - 8) < 1e-6][0]
+        _, why = sc.judge(c, t, None)
+        self.assertNotIn("訓練", why)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
