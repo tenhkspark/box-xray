@@ -1262,7 +1262,9 @@ def history_note(path, opened_now, min_posts=5, ratio=0.8):
         if not re.search(r"\d+(?:\.\d+)?\s*(?:tok/s|tokens/s|×|x\b|倍)", t, re.I):
             continue
         nums += 1
-        if sum(1 for _, ok in disclosure(t) if ok) < 4:
+        flags = [ok for _, ok in disclosure(t)]
+        hw, model, prec = flags[0], flags[1], flags[2]
+        if not (hw and model and prec):      # 必須3項目のどれかが欠けている
             low += 1
     if opened_now >= 4 or nums < min_posts or (low / nums) < ratio:
         return None
@@ -1373,7 +1375,7 @@ def headline(rows, model_known=True, paper=False):
         total=total, pos=n_pos, maybe=n_maybe, unk=n_unk)
 
 
-def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False, image=None, tsv_path=None, table=False, agent="auto", history=None):
+def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False, image=None, tsv_path=None, table=False, agent="auto", history=None, verbose=False):
     EXTRACT.update(tool="", warn=False)
     if image:
         kind, text, model = "image", ocr_image(image), None
@@ -1442,6 +1444,11 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
         print(i18n.t("■ 開示: {xs}（条件の開示 {n}/7・エージェント読取）").format(xs=xs, n=sum(1 for x in flags if x)))
         if agent_issues:
             print(i18n.t("  ・逐語で確認できず捨てた項目: {n}件").format(n=len(agent_issues)))
+        if verbose:
+            import json as _json
+            print(i18n.t("  [verbose] 条件カード: {j}").format(j=_json.dumps(card, ensure_ascii=False)[:1200]))
+            if agent_issues:
+                print(i18n.t("  [verbose] 捨てた理由: {j}").format(j="; ".join(agent_issues)[:600]))
     else:
         disc = disclosure(text)
         xs = " ".join(i18n.t(l) + ("○" if ok else "×") for l, (_, ok) in zip(labels, disc))
@@ -1567,6 +1574,7 @@ def main():
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--model", default=None, help=i18n.t("HF repo（出所から特定できない時）"))
     ap.add_argument("--bits", default="bf16", help="bf16/fp8/int4/nvfp4")
+    ap.add_argument("--verbose", action="store_true", help="dump the agent card and dropped items")
     ap.add_argument("--history", default=None,
                     help="local jsonl of past posts (manual; no scraping)")
     ap.add_argument("--agent", choices=["auto", "on", "off"], default="auto",
@@ -1582,7 +1590,7 @@ def main():
         a.url = "https://" + a.url
     if a.text and os.path.isfile(a.text):
         a.text = open(a.text, encoding="utf-8").read()
-    return run(a.url, a.text, a.model, a.bits, a.llm, a.image, a.tsv, a.table, a.agent, a.history)
+    return run(a.url, a.text, a.model, a.bits, a.llm, a.image, a.tsv, a.table, a.agent, a.history, a.verbose)
 
 
 if __name__ == "__main__":

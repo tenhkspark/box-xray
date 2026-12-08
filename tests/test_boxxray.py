@@ -531,6 +531,8 @@ class TestReaderAgent(unittest.TestCase):
         payload = _j.dumps({"hardware": "RTX 5070Ti", "model": "qwen4", "precision": "Q4_XS",
                             "context_tokens": 1000, "batch": None, "baseline": None,
                             "single_stream": None,
+                            "quotes": {"hardware": "RTX 5070Ti", "model": "qwen4", "precision": "Q4_XS",
+                                        "context_tokens": "1k token"},
                             "speculation": {"named": True, "acceptance_rate": None, "draft_len": None,
                                             "quote": "DFLASH"},
                             "claims": [{"kind": "toks", "value": 500, "unit": "tok/s", "quote": "500tok/s"}]})
@@ -543,8 +545,9 @@ class TestReaderAgent(unittest.TestCase):
         import json as _j
         import reader_agent as ra
         text = "qwen4 で500tok/s"
-        payload = _j.dumps({"hardware": "H100", "claims": [{"kind": "toks", "value": 900, "unit": "tok/s",
-                                                             "quote": "900tok/s on H100"}]})
+        payload = _j.dumps({"hardware": "H100", "quotes": {"hardware": "H100"},
+                            "claims": [{"kind": "toks", "value": 900, "unit": "tok/s",
+                                        "quote": "900tok/s on H100"}]})
         card, issues, used = ra.read(text, llm=self._llm(payload))
         self.assertTrue(used)
         self.assertIsNone(card.get("hardware"))
@@ -576,6 +579,29 @@ class TestReaderAgent(unittest.TestCase):
                 fh.write(_j.dumps(r) + "\n")
         self.assertIsNotNone(sc.history_note(p, opened_now=2))
         self.assertIsNone(sc.history_note(p, opened_now=5))
+
+
+class TestReaderQuotes(unittest.TestCase):
+    """全フィールドに逐語quoteを要求（quoteが無い/本文に無い/値がquoteの外 → 捨てる）。"""
+
+    def test_field_without_quote_is_dropped(self):
+        import json as _j
+        import reader_agent as ra
+        text = "RTX 5070Ti qwen4 500tok/s"
+        payload = _j.dumps({"hardware": "RTX 5070Ti", "model": "qwen4",
+                            "claims": [{"kind": "toks", "value": 500, "unit": "tok/s", "quote": "500tok/s"}]})
+        card, issues, used = ra.read(text, llm=lambda _p: payload)
+        self.assertIsNone(card.get("hardware"))
+        self.assertIsNone(card.get("model"))
+        self.assertTrue(any("no quote" in i for i in issues))
+
+    def test_value_outside_its_quote_is_dropped(self):
+        import json as _j
+        import reader_agent as ra
+        text = "an H100 run, and a 5070 Ti run"
+        payload = _j.dumps({"hardware": "H100", "quotes": {"hardware": "5070 Ti run"}})
+        card, issues, used = ra.read(text, llm=lambda _p: payload)
+        self.assertIsNone(card.get("hardware"))
 
 
 if __name__ == "__main__":

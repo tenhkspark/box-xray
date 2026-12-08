@@ -38,11 +38,13 @@ Return ONE JSON object, no prose:
   "single_stream": true|false|null,
   "speculation": {"named": bool, "acceptance_rate": number|null, "draft_len": number|null, "quote": string|null},
   "claims": [{"kind": "toks|ratio|ctx|pct|time|kv", "value": number, "unit": string|null, "quote": string}],
-  "notes": string|null
+  "notes": string|null,
+  "quotes": {"hardware": string|null, "model": string|null, "precision": string|null,
+              "context_tokens": string|null, "batch": string|null, "baseline": string|null}
 }
 
 Rules:
-- Every non-null field except numbers-only must include, in "quote", the EXACT substring of the document that supports it. If you cannot quote it, use null.
+- Every non-null field must have, in "quotes", the EXACT substring of the document that supports it (the value must appear inside that quote). If you cannot quote it, use null.
 - Values must appear inside their quote. Do not convert units, do not infer from other fields.
 - "speculation.named" is true only if a drafter/speculative method is named (DSpark, DFlash, MTP, EAGLE, draft model...).
 - "speculation.acceptance_rate" / "draft_len" are numbers only if the document prints them.
@@ -106,19 +108,42 @@ def ground(card, text):
     if not isinstance(card, dict):
         return {}, ["card is not an object"]
 
+    quotes = card.get("quotes") or {}
+
     def q(field):
         v = card.get(field)
         if v in (None, ""):
             return None
         if not isinstance(v, str):
             return None
-        if _norm(v) not in t:
-            issues.append(f"{field}: quote not found")
+        qv = quotes.get(field) if isinstance(quotes, dict) else None
+        if not isinstance(qv, str) or not qv.strip():
+            issues.append(f"{field}: no quote")
+            return None
+        if _norm(qv) not in t:
+            issues.append(f"{field}: quote not found in the text")
+            return None
+        if _norm(v) not in _norm(qv):
+            issues.append(f"{field}: value not inside its quote")
             return None
         return v
 
     out: dict[str, object] = {f: q(f) for f in ("hardware", "model", "precision", "batch", "baseline")}
     ctx = card.get("context_tokens")
+    cq = quotes.get("context_tokens") if isinstance(quotes, dict) else None
+    def _ctx_in(quote, v):
+        if _num_in(quote, v):
+            return True
+        if v >= 1000 and re.search(rf"\b{int(v // 1000)}\s*[kK]\b", quote):
+            return True
+        if v >= 1_000_000 and re.search(rf"\b{int(v // 1_000_000)}\s*[mM]\b", quote):
+            return True
+        return False
+
+    if isinstance(ctx, (int, float)):
+        if not isinstance(cq, str) or _norm(cq) not in t or not _ctx_in(cq, ctx):
+            issues.append("context_tokens: not grounded")
+            ctx = None
     out["context_tokens"] = int(ctx) if isinstance(ctx, (int, float)) else None
     out["single_stream"] = card.get("single_stream") if isinstance(card.get("single_stream"), bool) else None
 
@@ -147,14 +172,16 @@ def ground(card, text):
         if _norm(quote) not in t:
             issues.append(f"claim {v}: quote not found")
             continue
-        if not _num_in(quote, v):
+        k_form = (v >= 1000 and re.search(rf"\b{int(v // 1000)}\s*[kK]\b", quote)) or \
+                 (v >= 1_000_000 and re.search(rf"\b{int(v // 1_000_000)}\s*[mM]\b", quote))
+        if not _num_in(quote, v) and not k_form:
             issues.append(f"claim {v}: value not inside its quote")
             continue
         unit = c.get("unit")
         if unit:
-            near = re.search(re.escape(str(int(v) if float(v).is_integer() else v)) + r"\s*" + re.escape(str(unit)),
-                             quote, re.I)
-            if not near:
+            vv = str(int(v) if float(v).is_integer() else v)
+            near = re.search(re.escape(vv) + r".{0,14}" + re.escape(str(unit)), quote, re.I)
+            if not near and not k_form:
                 issues.append(f"claim {v}{unit}: unit not adjacent to the value in its quote")
                 continue
         claims.append({"kind": c["kind"], "value": float(v), "unit": c.get("unit"), "quote": quote})
