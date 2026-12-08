@@ -150,9 +150,9 @@ python3 spot_check.py --text "8.3x faster at 32k context, kv cache 1/8" \
   `http://127.0.0.1:4000/v1/chat/completions`，即你自己运行的模型。它不会离开你的主机，
   但会把你粘贴的内容交给该模型——未公开资料请勿使用。
 
-## 全量扫查（full sweep）
+## 全量扫描（full sweep）
 
-从六个来源（NVIDIA、DeepSeek、Qwen、GLM、MiaAI、Niko1221）的 GitHub/HuggingFace 列出文本模型与配方，逐条运行 `spot_check`。清单在 `../fullsweep/manifest.json`，逐条输出在 `../fullsweep/out/`，确认记录在 `../fullsweep/review.md`。被排除的类别（扩散、音频等）及件数也记入 manifest，绝不静默丢弃。
+从六个来源（NVIDIA、DeepSeek、Qwen、GLM、MiaAI、Niko1221）的 GitHub/HuggingFace 列出文本模型与配方，逐条运行 `spot_check`。清单在 `../fullsweep/manifest.json`，逐条输出在 `../fullsweep/out/`，审查记录在 `../fullsweep/review.md`。被排除的类别（扩散、音频等）及数量也记入 manifest，不会静默丢弃。
 
 ## 测试
 

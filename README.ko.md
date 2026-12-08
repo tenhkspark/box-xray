@@ -154,9 +154,9 @@ python3 spot_check.py --text "8.3x faster at 32k context, kv cache 1/8" \
   `http://127.0.0.1:4000/v1/chat/completions` 로 보냅니다. 내 호스트 밖으로 나가지는 않지만,
   붙여 넣은 본문은 그 모델에 전달됩니다. 미공개 자료에는 쓰지 마세요.
 
-## 전건 스윕(full sweep)
+## 전체 스윕(full sweep)
 
-여섯 배포원(NVIDIA, DeepSeek, Qwen, GLM, MiaAI, Niko1221)의 GitHub/HuggingFace에서 텍스트 모델과 레시피를 나열하고, 1건씩 `spot_check`에 통과시킵니다. 목록은 `../fullsweep/manifest.json`, 1건별 출력은 `../fullsweep/out/`, 확인 메모는 `../fullsweep/review.md`에 남깁니다. 제외한 분류(확산·오디오 등)와 건수도 manifest에 기록해 조용히 버리지 않습니다.
+6개 배포처(NVIDIA, DeepSeek, Qwen, GLM, MiaAI, Niko1221)의 GitHub/HuggingFace에서 텍스트 모델과 레시피를 나열하고, 항목마다 `spot_check`를 실행합니다. 목록은 `../fullsweep/manifest.json`, 항목별 출력은 `../fullsweep/out/`, 확인 메모는 `../fullsweep/review.md`에 남깁니다. 제외한 분류(확산·오디오 등)와 건수도 manifest에 기록해 기록 없이 누락하지 않습니다.
 
 ## 테스트
 
