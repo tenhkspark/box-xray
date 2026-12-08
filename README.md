@@ -1,5 +1,7 @@
 # box-xray
 
+[![ci](https://github.com/tenhkspark/box-xray/actions/workflows/ci.yml/badge.svg)](https://github.com/tenhkspark/box-xray/actions/workflows/ci.yml)
+
 宣伝の数字を算術に翻訳し、自分のハードに何が載るかを出す道具。モデルカード、README、ブログ記事、PR、
 スクリーンショットを読み、ひとつの問いに答えます。
 

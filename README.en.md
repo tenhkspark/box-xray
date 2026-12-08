@@ -1,5 +1,7 @@
 # box-xray
 
+[![ci](https://github.com/tenhkspark/box-xray/actions/workflows/ci.yml/badge.svg)](https://github.com/tenhkspark/box-xray/actions/workflows/ci.yml)
+
 Turn advertising numbers into arithmetic. It reads a model card, a README, a blog post, a PR or a
 screenshot and answers one question.
 

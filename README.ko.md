@@ -1,5 +1,7 @@
 # box-xray
 
+[![ci](https://github.com/tenhkspark/box-xray/actions/workflows/ci.yml/badge.svg)](https://github.com/tenhkspark/box-xray/actions/workflows/ci.yml)
+
 선전 문구의 숫자를 산술로 번역합니다. 모델 카드, README, 블로그 글, PR, 스크린샷을 읽고
 한 가지 질문에 답합니다.
 

@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: unit (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: tests (exit code and N/N must both hold)
+        run: |
+          set -o pipefail
+          bash tests/run_all.sh | tee test.log
+          grep -qE '^RESULT: ([0-9]+)/\1$' test.log
+      - name: acceptance (12 sources, 4 languages)
+        run: python3 i18n_accept.py
+      - name: static release checks
+        run: bash tests/ci_static.sh
+
+  pdf:
+    name: pdf extraction
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: poppler (pdftotext)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
+          pdftotext -v 2>&1 | head -2
+      - name: PDF path regression
+        run: python3 tests/test_boxxray.py -k Pdf

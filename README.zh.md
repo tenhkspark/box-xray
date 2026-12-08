@@ -1,5 +1,7 @@
 # box-xray
 
+[![ci](https://github.com/tenhkspark/box-xray/actions/workflows/ci.yml/badge.svg)](https://github.com/tenhkspark/box-xray/actions/workflows/ci.yml)
+
 把宣传里的数字翻译成算术。它读取模型卡、README、博客文章、PR 或截图，只回答一个问题。
 
 > **这个数字，到底能用来做什么？**

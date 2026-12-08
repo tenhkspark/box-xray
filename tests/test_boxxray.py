@@ -467,5 +467,19 @@ class TestThroughExtract(unittest.TestCase):
         self.assertTrue(all(sc.is_noise_claim(c) for c in claims))
 
 
+class TestPdfPipeline(unittest.TestCase):
+    """実際のPDFから本文を取り出す経路（pdftotext。無ければ pypdf）。CI の pdf ジョブが見る。"""
+
+    def test_pdf_to_text_reads_a_real_pdf(self):
+        import os
+        import spot_check as sc
+        p = os.path.join(os.path.dirname(__file__), "fixtures", "tiny-photon.pdf")
+        data = open(p, "rb").read()
+        txt = sc.pdf_to_text(data)
+        self.assertIn("103", txt)
+        self.assertIn("throughput", txt)
+        self.assertTrue(txt.strip())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

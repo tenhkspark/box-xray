@@ -1,0 +1,48 @@
+name: PDF extraction breakage
+description: A PDF was read wrongly (numbers, units, columns) by box-xray
+title: "[pdf] "
+labels: ["pdf"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks. Please do **not** attach confidential PDFs. A short text excerpt that
+        shows the breakage is enough (or the page/section number in a public paper).
+  - type: dropdown
+    id: route
+    attributes:
+      label: Extraction route
+      options:
+        - pdftotext -layout
+        - pdftotext (plain)
+        - pypdf fallback
+        - not sure
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS and Python version
+      placeholder: "e.g. macOS 27.2 / Python 3.9.6"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What came out wrong
+      description: Which number/unit/column was misread, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The command you ran and a short excerpt (no confidential text).
+      render: shell
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed confidential text and did not attach a private PDF.
+          required: true
