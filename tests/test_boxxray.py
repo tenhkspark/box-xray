@@ -885,5 +885,28 @@ class TestBitsFromName(unittest.TestCase):
         self.assertIsNone(sc.bits_from_name("Qwen/Qwen4-35B-A3B"))
 
 
+class TestBatchCue(unittest.TestCase):
+    """「batch 1」は単流。batchの語があるだけで合算扱いにしない。"""
+
+    def test_batch_one_is_single_stream(self):
+        import spot_check as sc
+        self.assertFalse(sc.is_batched("decode, batch 1"))
+        self.assertFalse(sc.is_batched("b=1"))
+
+    def test_batch_many_is_aggregate(self):
+        import spot_check as sc
+        self.assertTrue(sc.is_batched("batch 8"))
+        self.assertTrue(sc.is_batched("b=8"))
+        self.assertTrue(sc.is_batched("18 concurrent sessions"))
+
+    def test_absurd_single_stream_still_contradicted(self):
+        import spot_check as sc
+        t = "On one DGX Spark, Qwen4 35B-A3B does 300 tok/s decode at 4k context, nvfp4, batch 1."
+        c = [x for x in sc.extract(t) if x["kind"] == "toks"][0]
+        st = sc.mx.model_stats("Qwen/Qwen4-35B-A3B", "nvfp4")
+        v, why = sc.judge(c, t, st)
+        self.assertEqual(v, "不成立", why)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

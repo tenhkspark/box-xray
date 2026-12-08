@@ -566,7 +566,10 @@ def undisclosed_weights(c, text):
 
 def is_batched(s):
     """並列・バッチの表記を拾う。B1/c1・×1 は単流なので除外。"""
-    if re.search(r"concurren|並列|batch|同時|並行|/str", s, re.I):
+    if re.search(r"concurren|並列|同時|並行|/str|batched|batching", s, re.I):
+        return True
+    m = re.search(r"batch\s*=?\s*(\d{1,3})", s, re.I)
+    if m and int(m.group(1)) >= 2:
         return True
     for m in re.finditer(r"[×x]\s*(\d{1,3})\b", s):
         if int(m.group(1)) >= 2:
