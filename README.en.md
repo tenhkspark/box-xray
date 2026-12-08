@@ -58,6 +58,7 @@ Only the *reading* of numbers is assisted; **the verdict comes from the machine'
 - The division is fixed: the agent returns a condition card (hardware, model, precision, context, batch, baseline, speculation breakdown) and claims **with verbatim quotes**. No inference, unit conversion or quality judgement.
 - A quote that is not a substring of the text is dropped, and a number must appear inside its quote (its unit must sit next to it). Dropped items are counted in the output.
 - `--agent auto` (default): used only when the local board at `127.0.0.1:4000` answers. `--agent off` is pure machine.
+- A second read of the same text hits a cache (`~/.cache/box-xray/agent-cache.json`; override with `BOXXRAY_AGENT_CACHE` / `BOXXRAY_AGENT_MODEL`). `--verbose` dumps the condition card and the dropped items.
 - `--history posts.jsonl`: counts the numerator and denominator of numeric posts that omit verification conditions, from posts you supply yourself. Nothing is scraped; no account scores or judgement words are printed.
 
 - **PDF limits**: two-column layouts mix the reading order, and table cells lose their pairing with numbers in text extraction. Superscripts (10^3) can flatten to `103`; those are annotated (`likely a flattened power of ten`) and never judged automatically. Verify the main tables by hand and cite the table and conditions.

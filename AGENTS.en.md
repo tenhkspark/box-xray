@@ -20,6 +20,7 @@ It does not judge whether a model is good.
 ## Rules for numbers (keep these)
 
 - If the text mentions offload (memory saver, UVM, `--cpu-offload-gb`, an NVMe spill), never write "does not fit" for an over-RAM model. Write `fits (with offload)` plus where the excess lives.
+- The agent (`--agent`) only **reads**. Drop any field without a verbatim quote; only the machine's arithmetic judges. Reject quotes absent from the text, values outside their quote, or units not adjacent to the number.
 - Always name the **source** of a measurement: the page text or the ledger (`measured.py`). Use ledger rows only when the model, node count and hardware match.
 - If a measurement beats the ceiling, always add the **mechanisms** that could produce the gap (speculative decoding, parallel aggregation, a quantised KV cache) and whether the **text documents** them (the words, the acceptance metric, and any numbers). With no documentation, say "the formula cannot explain it".
 - Name the **source** of a weight count (config arithmetic, the actual files, or HF metadata). Mixed precision (fp4 experts plus fp8 attention) cannot be expressed by one `bits` value; use the real bytes per parameter.

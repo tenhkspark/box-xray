@@ -1442,6 +1442,16 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
         flags = ra.opened(card)
         xs = " ".join(i18n.t(l) + ("○" if ok else "×") for l, ok in zip(labels, flags))
         print(i18n.t("■ 開示: {xs}（条件の開示 {n}/7・エージェント読取）").format(xs=xs, n=sum(1 for x in flags if x)))
+        # 機械だけの見立てとの差分（補助で確定 / 機械は見たが補助は確認できず）
+        hflags = [ok for _, ok in disclosure(text)]
+        for lab, hf, cf in zip(labels, hflags, flags):
+            if cf and not hf:
+                q = (card.get("quotes") or {}).get({"ハード": "hardware", "モデル": "model", "精度": "precision",
+                                                    "文脈": "context_tokens", "バッチ": "batch", "基準": "baseline"}.get(lab, ""), "")
+                print(i18n.t("  ・補助で確定: {lab}{q}").format(
+                    lab=i18n.t(lab), q=("（「" + q[:40] + "」）") if q else ""))
+            elif hf and not cf:
+                print(i18n.t("  ・機械は「{lab}」と見たが、補助は逐語で確認できず").format(lab=i18n.t(lab)))
         if agent_issues:
             print(i18n.t("  ・逐語で確認できず捨てた項目: {n}件").format(n=len(agent_issues)))
         if verbose:

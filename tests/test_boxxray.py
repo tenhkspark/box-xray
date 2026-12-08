@@ -604,5 +604,37 @@ class TestReaderQuotes(unittest.TestCase):
         self.assertIsNone(card.get("hardware"))
 
 
+class TestAgentCache(unittest.TestCase):
+    """同じ本文・同じモデル・同じプロンプト版なら、2回目はローカル板を呼ばない。"""
+
+    def test_second_read_hits_cache(self):
+        import json as _j
+        import os
+        import tempfile
+        import reader_agent as ra
+        old = ra.CACHE_PATH
+        ra.CACHE_PATH = os.path.join(tempfile.mkdtemp(), "cache.json")
+        try:
+            text = "qwen4 500tok/s on RTX 5070 Ti, Q4_XS, 4k"
+            payload = _j.dumps({"hardware": "RTX 5070 Ti", "model": "qwen4", "precision": "Q4_XS",
+                                "quotes": {"hardware": "RTX 5070 Ti", "model": "qwen4",
+                                           "precision": "Q4_XS", "context_tokens": "4k"},
+                                "context_tokens": 4000,
+                                "claims": [{"kind": "toks", "value": 500, "unit": "tok/s", "quote": "500tok/s"}]})
+            calls = {"n": 0}
+
+            def llm(_p):
+                calls["n"] += 1
+                return payload
+
+            c1, i1, u1 = ra.read(text, llm=llm)
+            c2, i2, u2 = ra.read(text, llm=llm)
+            self.assertEqual(calls["n"], 1)
+            self.assertTrue(u1 and u2)
+            self.assertEqual(len(c1["claims"]), len(c2["claims"]))
+        finally:
+            ra.CACHE_PATH = old
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -635,7 +635,11 @@
   "bf16の上限{v1:.0f}を超えるが、この精度の重み次第（実際の tok/s は要実測）": "above the bf16 ceiling {v1:.0f}, but this precision changes it (measure for real tok/s)",
   "この精度でも上限の外側（実際の tok/s は要実測）": "even at this precision it is beyond the ceiling (measure for real tok/s)",
   "  [verbose] 条件カード: {j}": "  [verbose] condition card: {j}",
-  "  [verbose] 捨てた理由: {j}": "  [verbose] dropped: {j}"
+  "  [verbose] 捨てた理由: {j}": "  [verbose] dropped: {j}",
+  "  ・補助で確定: {lab}{q}": "  - confirmed with the agent: {lab}{q}",
+  "  ・機械は「{lab}」と見たが、補助は逐語で確認できず": "  - the machine saw {lab}, but the agent could not quote it",
+  "■ 条件: エージェント読取（開示 {n}/7）": "■ Conditions: read by the agent (disclosure {n}/7)",
+  "  ・受理率・平均受理長の内訳: あり（エージェント読取: 受理率 {a} / draft {d}）": "  - acceptance rate / draft length: given (via the agent: acceptance {a} / draft {d})"
  },
  "zh": {
   "\n  代表例:": "\n  代表例：",
@@ -1273,7 +1277,11 @@
   "bf16の上限{v1:.0f}を超えるが、この精度の重み次第（実際の tok/s は要実測）": "超过 bf16 上限 {v1:.0f}，但取决于该精度的权重（实际 tok/s 需实测）",
   "この精度でも上限の外側（実際の tok/s は要実測）": "即使按该精度也超出上限（实际 tok/s 需实测）",
   "  [verbose] 条件カード: {j}": "  [verbose] 条件卡：{j}",
-  "  [verbose] 捨てた理由: {j}": "  [verbose] 丢弃理由：{j}"
+  "  [verbose] 捨てた理由: {j}": "  [verbose] 丢弃理由：{j}",
+  "  ・補助で確定: {lab}{q}": "  · 由代理确认：{lab}{q}",
+  "  ・機械は「{lab}」と見たが、補助は逐語で確認できず": "  · 机械认为有「{lab}」，但代理无法逐字确认",
+  "■ 条件: エージェント読取（開示 {n}/7）": "■ 条件：由代理读取（公开 {n}/7）",
+  "  ・受理率・平均受理長の内訳: あり（エージェント読取: 受理率 {a} / draft {d}）": "  · 接受率／平均接受长度明细：有（由代理读取：接受率 {a} / draft {d}）"
  },
  "ko": {
   "\n  代表例:": "\n  대표 예:",
@@ -1911,6 +1919,10 @@
   "bf16の上限{v1:.0f}を超えるが、この精度の重み次第（実際の tok/s は要実測）": "bf16 상한 {v1:.0f} 초과이나 이 정밀도 가중치에 달림(실제 tok/s는 실측 필요)",
   "この精度でも上限の外側（実際の tok/s は要実測）": "이 정밀도로도 상한 밖(실제 tok/s는 실측 필요)",
   "  [verbose] 条件カード: {j}": "  [verbose] 조건 카드: {j}",
-  "  [verbose] 捨てた理由: {j}": "  [verbose] 버린 이유: {j}"
+  "  [verbose] 捨てた理由: {j}": "  [verbose] 버린 이유: {j}",
+  "  ・補助で確定: {lab}{q}": "  - 보조로 확정: {lab}{q}",
+  "  ・機械は「{lab}」と見たが、補助は逐語で確認できず": "  - 기계는 {lab}라고 보았지만 보조는 축자로 확인 못함",
+  "■ 条件: エージェント読取（開示 {n}/7）": "■ 조건: 에이전트 판독(공개 {n}/7)",
+  "  ・受理率・平均受理長の内訳: あり（エージェント読取: 受理率 {a} / draft {d}）": "  - 수용률·평균 수용 길이 내역: 있음(에이전트 판독: 수용률 {a} / draft {d})"
  }
 }

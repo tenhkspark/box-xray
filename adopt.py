@@ -20,6 +20,7 @@ import boxxray as bx          # noqa: E402
 import i18n                   # noqa: E402
 import model_xray as mx       # noqa: E402
 import spot_check as sc
+import reader_agent as ra
 import measured       # noqa: E402
 
 
@@ -337,6 +338,8 @@ def main(argv):
     ap.add_argument("--bits", default=None, help="bytes per weight (default: inferred from the model name, else bf16)")
     ap.add_argument("--ctx", type=int, default=4096)
     ap.add_argument("--measured", type=float, default=None, help="measured tok/s written on the page")
+    ap.add_argument("--agent", choices=["auto", "on", "off"], default="auto",
+                    help="reader agent for conditions (auto: local board if it answers)")
     ap.add_argument("--lang", default=None)
     a = ap.parse_args(argv)
     if a.lang:
@@ -344,6 +347,20 @@ def main(argv):
 
     text, model = fetch_text(a.url)
     model = a.model or model or sc.detect_model_in_text(text) or sc.model_from_repo(a.url, text)
+
+    card, agent_used = {}, False
+    if getattr(a, "agent", "auto") != "off" and (a.agent == "on" or ra.available()):
+        card, _issues, agent_used = ra.read(text)
+    if agent_used:
+        n_open = sum(1 for x in ra.opened(card) if x)
+        print(i18n.t("■ 条件: エージェント読取（開示 {n}/7）").format(n=n_open))
+        # 精度・文脈はカードの逐語一致分を優先（明示の引数がある時は触らない）
+        if not a.bits and card.get("precision"):
+            b2 = sc.bits_from_text(str(card["precision"]))
+            if b2:
+                a.bits = b2
+        if a.ctx == 4096 and card.get("context_tokens"):
+            a.ctx = int(card["context_tokens"])
 
     # 主張の判定（通常出力は畳む。TSVで数える）
     import tempfile
@@ -571,7 +588,12 @@ def main(argv):
                                 else:
                                     print(i18n.t("  ・受理率の指標は本文にあり（{q}）。数値の内訳は無し").format(q=top["detail_quote"][:30]))
                             else:
-                                print(i18n.t("  ・受理率・平均受理長の内訳: 明記なし"))
+                                sp = (card.get("speculation") or {}) if agent_used else {}
+                                if sp.get("acceptance_rate") is not None or sp.get("draft_len") is not None:
+                                    print(i18n.t("  ・受理率・平均受理長の内訳: あり（エージェント読取: 受理率 {a} / draft {d}）").format(
+                                        a=sp.get("acceptance_rate"), d=sp.get("draft_len")))
+                                else:
+                                    print(i18n.t("  ・受理率・平均受理長の内訳: 明記なし"))
                             rest = [m for m in mechs[1:]]
                             if rest:
                                 print(i18n.t("  ・他の候補: {xs}").format(xs="、".join(i18n.t(m["label"]) for m in rest)))
