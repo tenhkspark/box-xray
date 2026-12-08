@@ -6,7 +6,7 @@ Internal paths, project names and endpoint addresses are redacted (`<...>`).
 [日本語](REVIEW.md) | [中文](REVIEW.zh.md) | [한국어](REVIEW.ko.md)
 
 > At review time the project was called claim-xray and the suite was 40/40. It is now box-xray with
-> 64/64. Quotes are kept as written then.
+> 113/113. Quotes are kept as written then.
 
 ## Seat 1: Grok 4.7 (xAI)
 
@@ -49,3 +49,26 @@ Internal paths, project names and endpoint addresses are redacted (`<...>`).
 
 After adopting the fixes, the full check suite was re-run three times: tests 40/40, fresh-clone run
 passes, leak scan 0, determinism hash identical.
+
+
+## 2026-12-08: pre-release review (Gemini Neon, three rounds)
+
+Before publishing, Neon was asked three times. Round 1 (before the fixes) found six issues; round 2 said
+do not ship; round 3 said ship. Every finding was checked against the actual files.
+
+- **Round 1**: PDF bytes read as text (control characters, bare multipliers, years taken as claims) → adopted
+  (real PDF extraction, sanitising, noise rules). Paper mode hid arithmetic contradictions → adopted (a
+  contradiction count gets its own conclusion). Missing toy synonyms → adopted. Narrow quality window → partially
+  adopted (sentence scope; column layout stays a documented limit). No column-break detection → adopted
+  (compare both pdftotext modes by content and warn). No boundary between the tool and hand calculations →
+  adopted (an end-of-automatic-output marker).
+- **Round 2 (do not ship)**: the layout score structurally preferred plain text, so the breakage warning never
+  fired → adopted. Replaced with non-space characters, numeric tokens, short-line and merged-column ratios;
+  a candidate losing 2% or more of its numeric tokens is not chosen.
+- **Round 3 (ship)**: tie-breaking, local table breakage and the `103 ×` annotation → adopted or documented.
+  Added an absolute floor for token gaps, a warning when `-layout` merges columns, and no automatic judgement
+  of flattened powers of ten.
+- **Separate pre-publication review**: value/quote mixups, offload counted twice, a fixed `/tmp` path, stale
+  test counts, `measured --lang` missing, fixture licences → all adopted; regression tests now go through `extract()`.
+
+Not adopted: dropping `103 ×` as noise. It is the paper's own claim (10^3×); it stays, annotated, and is never judged.
