@@ -597,6 +597,20 @@ def detect_nodes(text):
     return 1
 
 
+def bits_from_name(s):
+    """モデル名/URL の接尾辞から精度を決める（本文より優先。Int4 リポジトリを int8 と呼ばない）。"""
+    t = (s or "").lower()
+    if re.search(r"int4|4bit|4-bit|q4|iq4|awq|exl3|gptq.*4", t):
+        return "int4"
+    if re.search(r"int8|8bit|8-bit|q8|iq8", t):
+        return "int8"
+    if "nvfp4" in t or "fp4" in t:
+        return "nvfp4"
+    if "fp8" in t:
+        return "fp8"
+    return None
+
+
 def bits_from_text(text):
     t = text or ""
     for rx, bits in ((r"nvfp4|fp4", "nvfp4"), (r"int8|w8a8", "int8"), (r"q8|fp8", "fp8"),
@@ -1565,8 +1579,8 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
         return 2
 
     model = model_override or model or detect_model_in_text(text)
-    if bits == "bf16":                    # 明示が無い時だけ本文の精度を採る
-        bits = bits_from_text(text) or bits
+    if bits == "bf16":                    # 明示が無い時だけ、名前→本文の順に精度を採る
+        bits = bits_from_name(model or url) or bits_from_text(text) or bits
     st = None
     pre_msgs = []
     if not model:

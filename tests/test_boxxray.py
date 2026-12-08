@@ -872,5 +872,18 @@ class TestNameSuffixes(unittest.TestCase):
         self.assertEqual([x["kind"] for x in c if x["kind"] == "mem"], ["mem"])
 
 
+class TestBitsFromName(unittest.TestCase):
+    """量子化は名前の接尾辞を優先（Int4 リポジトリを int8 と呼ばない）。"""
+
+    def test_suffixes(self):
+        import spot_check as sc
+        self.assertEqual(sc.bits_from_name("Qwen/Qwen-72B-Chat-Int4"), "int4")
+        self.assertEqual(sc.bits_from_name("Qwen/Qwen2-VL-2B-Instruct-GPTQ-Int4"), "int4")
+        self.assertEqual(sc.bits_from_name("Qwen/Qwen-72B-Chat-Int8"), "int8")
+        self.assertEqual(sc.bits_from_name("Qwen/Qwen4-35B-A3B-FP8"), "fp8")
+        self.assertEqual(sc.bits_from_name("nvidia/Foo-NVFP4"), "nvfp4")
+        self.assertIsNone(sc.bits_from_name("Qwen/Qwen4-35B-A3B"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
