@@ -636,5 +636,20 @@ class TestAgentCache(unittest.TestCase):
             ra.CACHE_PATH = old
 
 
+class TestBenchHybrid(unittest.TestCase):
+    """bench_ledger: エージェントは条件を読むだけ。--agent を受け、条件行を出す。"""
+
+    def test_help_has_agent_and_conditions_line(self):
+        import subprocess
+        tool = os.path.join(os.path.dirname(__file__), "..", "bench_ledger.py")
+        h = subprocess.run(["python3", tool, "--help"], capture_output=True, text=True, timeout=60)
+        self.assertIn("--agent", h.stdout)
+        r = subprocess.run(["python3", tool, "--card", "google/gemma-4-26B-A4B-it",
+                            "--digest", "--offline", "--agent", "off"],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("条件", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

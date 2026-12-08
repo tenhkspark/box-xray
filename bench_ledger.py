@@ -22,6 +22,8 @@ import sys
 import urllib.request
 from collections import defaultdict
 
+import reader_agent as ra
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import i18n  # noqa: E402
 
@@ -977,6 +979,8 @@ def main():
     ap.add_argument("--offline", action="store_true", help=i18n.t("ネットワークもLLMも使わない"))
     ap.add_argument("--cache", default=None)
     ap.add_argument("--llm", action="store_true", help=i18n.t("ローカル板で候補抽出も行う"))
+    ap.add_argument("--agent", choices=["auto", "on", "off"], default="auto",
+                    help="reader agent for the table conditions (agent reads, the machine compares)")
     ap.add_argument("--digest", action="store_true",
                     help=i18n.t("比べられた組と講評、比べられない理由を並べる"))
     ap.add_argument("--plain", action="store_true", help=i18n.t("一般向けの言い方で要約する"))
@@ -1000,6 +1004,29 @@ def main():
         repos = [args.card]
     else:
         ap.error(i18n.t("--card か --compare が要る"))
+
+    # 条件カード（エージェントは読むだけ。比較の判定は機械）
+    card, agent_used = {}, False
+    if args.agent != "off" and not args.offline and (args.agent == "on" or ra.available()):
+        txt = locals().get("url_text") or ""
+        if not txt and len(repos) == 1:
+            try:
+                txt = fetch_card(repos[0], cache=None, offline=args.offline)
+            except Exception:
+                txt = ""
+        if txt:
+            card, _iss, agent_used = ra.read(txt)
+    if agent_used:
+        n_open = sum(1 for x in ra.opened(card) if x)
+        extra = []
+        if card.get("precision"):
+            extra.append(i18n.t("精度 {p}").format(p=card["precision"]))
+        if card.get("single_stream") is False:
+            extra.append(i18n.t("合算の可能性"))
+        print(i18n.t("■ 条件: エージェント読取（開示 {n}/7）{extra}").format(
+            n=n_open, extra=(" " + "／".join(extra)) if extra else ""))
+    else:
+        print(i18n.t("■ 条件: 機械の表記から（エージェント off）"))
 
     all_recs, all_skipped = [], []
     for repo in repos:
