@@ -28,6 +28,11 @@ n3=$(echo "$out3" | grep -E "^Ran [0-9]+ tests?" | grep -oE "[0-9]+" | head -1);
 [ "$rc3" -ne 0 ] && echo "$out3"
 
 total=$((n1 + n2 + n3))
-echo "${total}/${total}"
-echo "RESULT: ${total}/${total}"
-[ "$rc1" -eq 0 ] && [ "$rc2" -eq 0 ] && [ "$rc3" -eq 0 ] && exit 0 || exit 1
+if [ "$rc1" -eq 0 ] && [ "$rc2" -eq 0 ] && [ "$rc3" -eq 0 ]; then
+  echo "${total}/${total}"
+  echo "RESULT: ${total}/${total}"
+  exit 0
+else
+  echo "RESULT: FAILED"
+  exit 1
+fi

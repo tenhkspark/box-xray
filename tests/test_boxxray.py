@@ -471,8 +471,13 @@ class TestPdfPipeline(unittest.TestCase):
     """実際のPDFから本文を取り出す経路（pdftotext。無ければ pypdf）。CI の pdf ジョブが見る。"""
 
     def test_pdf_to_text_reads_a_real_pdf(self):
+        import importlib.util
         import os
+        import shutil
         import spot_check as sc
+        if not shutil.which("pdftotext") and importlib.util.find_spec("pypdf") is None:
+            self.skipTest("no PDF extractor on this runner")
+
         p = os.path.join(os.path.dirname(__file__), "fixtures", "tiny-photon.pdf")
         data = open(p, "rb").read()
         txt = sc.pdf_to_text(data)
