@@ -629,7 +629,11 @@
   "■ 開示: {xs}（条件の開示 {n}/7・エージェント読取）": "■ Disclosure: {xs} (conditions disclosed {n}/7, read by the agent)",
   "  ・逐語で確認できず捨てた項目: {n}件": "  - items dropped because no verbatim quote backed them: {n}",
   "  ・エージェントが追加で読んだ主張: {n}件（逐語一致のみ）": "  - claims the agent added: {n} (verbatim matches only)",
-  "直近の数値投稿 {m}件中 {k}件で検証条件が未記載（この投稿も未記載）": "of the last {m} numeric posts, {k} do not state the verification conditions (this post too)"
+  "直近の数値投稿 {m}件中 {k}件で検証条件が未記載（この投稿も未記載）": "of the last {m} numeric posts, {k} do not state the verification conditions (this post too)",
+  "本文だけでは未確認（条件の開示 {n}/7。前後の連投・画像・リンク先は未読）": "not confirmed from this text alone (conditions {n}/7; earlier posts, images and links were not read)",
+  "【結論】本文だけでは未確認の主張が {cond}/{total}（前後の連投・画像・リンク先は未読）。判定できたのは {n_ok} 件": "【Conclusion】{cond}/{total} claims are unconfirmed from the text alone (earlier posts, images and links were not read); {n_ok} could be judged",
+  "bf16の上限{v1:.0f}を超えるが、この精度の重み次第（実際の tok/s は要実測）": "above the bf16 ceiling {v1:.0f}, but this precision changes it (measure for real tok/s)",
+  "この精度でも上限の外側（実際の tok/s は要実測）": "even at this precision it is beyond the ceiling (measure for real tok/s)"
  },
  "zh": {
   "\n  代表例:": "\n  代表例：",
@@ -1261,7 +1265,11 @@
   "■ 開示: {xs}（条件の開示 {n}/7・エージェント読取）": "■ 公开：{xs}（条件公开 {n}/7，由代理读取）",
   "  ・逐語で確認できず捨てた項目: {n}件": "  · 因无法逐字核对而丢弃的项：{n}",
   "  ・エージェントが追加で読んだ主張: {n}件（逐語一致のみ）": "  · 代理额外读出的说法：{n} 条（仅逐字一致）",
-  "直近の数値投稿 {m}件中 {k}件で検証条件が未記載（この投稿も未記載）": "最近的 {m} 条数值帖子中有 {k} 条未写明验证条件（本贴也未写明）"
+  "直近の数値投稿 {m}件中 {k}件で検証条件が未記載（この投稿も未記載）": "最近的 {m} 条数值帖子中有 {k} 条未写明验证条件（本贴也未写明）",
+  "本文だけでは未確認（条件の開示 {n}/7。前後の連投・画像・リンク先は未読）": "仅凭本文未确认（条件公开 {n}/7；前后的连贴、图片、链接未读）",
+  "【結論】本文だけでは未確認の主張が {cond}/{total}（前後の連投・画像・リンク先は未読）。判定できたのは {n_ok} 件": "【结论】仅凭本文未确认的说法 {cond}/{total}（前后的连贴、图片、链接未读）；可判定 {n_ok} 条",
+  "bf16の上限{v1:.0f}を超えるが、この精度の重み次第（実際の tok/s は要実測）": "超过 bf16 上限 {v1:.0f}，但取决于该精度的权重（实际 tok/s 需实测）",
+  "この精度でも上限の外側（実際の tok/s は要実測）": "即使按该精度也超出上限（实际 tok/s 需实测）"
  },
  "ko": {
   "\n  代表例:": "\n  대표 예:",
@@ -1893,6 +1901,10 @@
   "■ 開示: {xs}（条件の開示 {n}/7・エージェント読取）": "■ 공개: {xs}(조건 공개 {n}/7, 에이전트 판독)",
   "  ・逐語で確認できず捨てた項目: {n}件": "  - 축자로 확인되지 않아 버린 항목: {n}건",
   "  ・エージェントが追加で読んだ主張: {n}件（逐語一致のみ）": "  - 에이전트가 추가로 읽은 주장: {n}건(축자 일치만)",
-  "直近の数値投稿 {m}件中 {k}件で検証条件が未記載（この投稿も未記載）": "최근 수치 게시물 {m}건 중 {k}건이 검증 조건을 적지 않음(이 게시물도 미기재)"
+  "直近の数値投稿 {m}件中 {k}件で検証条件が未記載（この投稿も未記載）": "최근 수치 게시물 {m}건 중 {k}건이 검증 조건을 적지 않음(이 게시물도 미기재)",
+  "本文だけでは未確認（条件の開示 {n}/7。前後の連投・画像・リンク先は未読）": "본문만으로는 미확인(조건 공개 {n}/7. 앞뒤 연속 게시물·이미지·링크는 미독)",
+  "【結論】本文だけでは未確認の主張が {cond}/{total}（前後の連投・画像・リンク先は未読）。判定できたのは {n_ok} 件": "【결론】본문만으로 미확인 주장 {cond}/{total}(앞뒤 연속 게시물·이미지·링크 미독). 판정 가능 {n_ok}건",
+  "bf16の上限{v1:.0f}を超えるが、この精度の重み次第（実際の tok/s は要実測）": "bf16 상한 {v1:.0f} 초과이나 이 정밀도 가중치에 달림(실제 tok/s는 실측 필요)",
+  "この精度でも上限の外側（実際の tok/s は要実測）": "이 정밀도로도 상한 밖(실제 tok/s는 실측 필요)"
  }
 }

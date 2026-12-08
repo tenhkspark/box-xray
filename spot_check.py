@@ -300,10 +300,22 @@ def resolve_repo(cand):
     return None
 
 
+ALIASES = (
+    (r"qwen\s*4[\s-]*35\s*b(?:[\s-]*a3\s*b)?", "Qwen/Qwen4-35B-A3B"),
+    (r"qwen\s*3(?:\.\d)?[\s-]*32\s*b", "Qwen/Qwen3-32B"),
+    (r"qwen\s*3(?:\.\d)?[\s-]*8\s*b", "Qwen/Qwen3-8B"),
+    (r"gemma\s*4[\s-]*26\s*b", "google/gemma-4-26B-A4B-it"),
+    (r"llama[\s-]*3\.1[\s-]*8\s*b", "meta-llama/Llama-3.1-8B"),
+)
+
+
 def detect_model_in_text(text, limit=20):
     """本文の org/name を HF の repo とみなして config を引く。HF のURL由来を先に見る。"""
     t = text or ""
     cands = []
+    for rx, repo in ALIASES:
+        if re.search(rx, t, re.I):
+            cands.append(repo)
     # 1) huggingface.co のURL（いちばん確実）
     for m in re.finditer(r"huggingface\.co/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]{2,60})", t):
         cands.append(f"{m.group(1)}/{m.group(2)}")
@@ -577,6 +589,15 @@ def detect_nodes(text):
     return 1
 
 
+def bits_from_text(text):
+    t = text or ""
+    for rx, bits in ((r"nvfp4|fp4", "nvfp4"), (r"int8|w8a8", "int8"), (r"q8|fp8", "fp8"),
+                     (r"iq4|q4|exl3|4bpw|4[- ]bit", "nvfp4"), (r"q3|iq3|3bpw", "nvfp4"),
+                     (r"bf16|bfloat16", "bf16")):
+        if re.search(rx, t, re.I):
+            return bits
+    return None
+
 def detect_hw(text):
     t = re.sub(r"\s+", "", (text or "").lower())
     for k, hw in HW_WORDS.items():
@@ -693,6 +714,9 @@ def judge(c, text, st, bits="bf16"):
                 if ext:
                     return "判定不能", (i18n.t("config の max_position_embeddings は {v1:,} だが、「{v2}」の記載があり、拡張・ホスト版なら成立しうる").format(v1=st['max_pos'], v2=ext.group(0)))
                 return "判定不能", (i18n.t("config の max_position_embeddings は {v1:,}。rope拡張・ホスト版なら成立するので、configだけで不成立とは言えない").format(v1=st['max_pos']))
+            opened = CARD_OPEN if CARD_OPEN is not None else sum(1 for _, ok in disclosure(text) if ok)
+            if opened < 4:
+                return "判定不能", i18n.t("本文だけでは未確認（条件の開示 {n}/7。前後の連投・画像・リンク先は未読）").format(n=opened)
             return "成立", i18n.t("config の上限 {v1:,} 以内").format(v1=st['max_pos'])
         return "判定不能", i18n.t("モデルの config が無い")
     if k == "toks":
@@ -731,9 +755,13 @@ def judge(c, text, st, bits="bf16"):
             thr_fp8 = mx.HW[hw]["bw"] * nodes / (act / 1e9)
             thr_i4 = mx.HW[hw]["bw"] * nodes / (act * 0.5 / 1e9)
             if c["value"] <= thr_fp8:
-                return "判定不能", (i18n.t("bf16の上限{v1:.0f}を超えるが、fp8なら上限{v2:.0f}。本文に精度が書かれていない").format(v1=thr, v2=thr_fp8))
+                if bits_from_text(text) is None:
+                    return "判定不能", (i18n.t("bf16の上限{v1:.0f}を超えるが、fp8なら上限{v2:.0f}。本文に精度が書かれていない").format(v1=thr, v2=thr_fp8))
+                return "判定不能", (i18n.t("bf16の上限{v1:.0f}を超えるが、この精度の重み次第（実際の tok/s は要実測）").format(v1=thr))
             if c["value"] <= thr_i4:
-                return "判定不能", (i18n.t("bf16/fp8の上限を超えるが、int4なら上限{v1:.0f}。本文に精度が書かれていない").format(v1=thr_i4))
+                if bits_from_text(text) is None:
+                    return "判定不能", (i18n.t("bf16/fp8の上限を超えるが、int4なら上限{v1:.0f}。本文に精度が書かれていない").format(v1=thr_i4))
+                return "判定不能", (i18n.t("この精度でも上限の外側（実際の tok/s は要実測）"))
             return "不成立", i18n.t("{v1} の理論上限は int4 でも {v2:.1f} tok/s").format(v1=mx.HW[hw]['name'], v2=thr_i4)
         opened = CARD_OPEN if CARD_OPEN is not None else sum(1 for _, ok in disclosure(text) if ok)
         if opened < 4:
@@ -1337,7 +1365,7 @@ def headline(rows, model_known=True, paper=False):
                       "（prefill・並列の合算・時刻・独自指標など {scope} 件）。条件不足は {cond} 件").format(
             n_unk=n_unk, total=total, scope=scope, cond=cond)
     if cond >= max(2, total * 0.3):
-        return i18n.t("【結論】主張に条件が書かれていません（条件不足 {cond}/{total}）。"
+        return i18n.t("【結論】本文だけでは未確認の主張が {cond}/{total}（前後の連投・画像・リンク先は未読）。"
                       "判定できたのは {n_ok} 件").format(cond=cond, total=total, n_ok=n_ok + n_imp)
     n_pos = sum(1 for _, v, _ in rows if v == "成立")
     n_maybe = sum(1 for _, v, _ in rows if v == "あり得る")
@@ -1378,7 +1406,9 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
         print(i18n.t("Xの本文は取得できない。投稿文を --text で渡す（または x_search の結果を貼る）。"), file=sys.stderr)
         return 2
 
-    model = model_override or model
+    model = model_override or model or detect_model_in_text(text)
+    if bits == "bf16":                    # 明示が無い時だけ本文の精度を採る
+        bits = bits_from_text(text) or bits
     st = None
     if not model:
         st = bind_model(text)
