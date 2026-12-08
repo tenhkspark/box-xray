@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import spot_check as sc  # noqa: E402
 
-SIZE_MEM = re.compile(r"(?<![A-Za-z0-9.])(\d[\d,]*(?:\.\d+)?)\s*(B(?![A-Za-z0-9-])|GB|GiB|MB|TB)\b", re.I)
+SIZE_MEM = re.compile(r"(?<![A-Za-z0-9./_-])(\d[\d,]*(?:\.\d+)?)\s*(B(?![A-Za-z0-9-])|GB|GiB|MB|TB)\b", re.I)
 
 CTX_LEN = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)\s*(k|K|m|M|万)\s*(?:tokens?|context|文脈|ctx)", re.I)
 

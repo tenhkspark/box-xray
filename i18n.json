@@ -650,7 +650,11 @@
   "【結論】本文が途中で切れているため、判定できる型の主張が見つかりません（全文はXで）": "[Conclusion] The text is cut off, so no claim of a judgeable type was found (see the full post on X)",
   "メタ情報（判定対象外）: サイズ {a}件 / メモリ {b}件": "Metadata (not judged): model sizes: {a} / memory: {b}",
   "OCRを使えません: {e}": "OCR unavailable: {e}",
-  "代わりに --text で本文を渡してください（判定は行っていません）": "Pass the text with --text instead (nothing was judged)."
+  "代わりに --text で本文を渡してください（判定は行っていません）": "Pass the text with --text instead (nothing was judged).",
+  "訓練スループット（推論の帯域上限の対象外）": "training throughput (not subject to the inference bandwidth ceiling)",
+  "クラスタ・並列構成・要求レートの指標（単流decodeの上限の対象外）": "cluster/parallel configuration or request-rate figure (not subject to the single-stream decode ceiling)",
+  "表の列がdecodeと明記されていない（prefill・訓練・合算の区別が確定しない）": "the table column does not explicitly specify decode (prefill/training/aggregate cannot be ruled out)",
+  "訓練・学習の指標": "training metric"
  },
  "zh": {
   "\n  代表例:": "\n  代表例：",
@@ -1303,7 +1307,11 @@
   "【結論】本文が途中で切れているため、判定できる型の主張が見つかりません（全文はXで）": "【结论】正文被截断，因此未找到可判定类型的主张（全文见 X）",
   "メタ情報（判定対象外）: サイズ {a}件 / メモリ {b}件": "元数据（不参与判定）：模型大小 {a} 条 / 内存 {b} 条",
   "OCRを使えません: {e}": "无法使用 OCR：{e}",
-  "代わりに --text で本文を渡してください（判定は行っていません）": "请改用 --text 传入正文（未做任何判定）。"
+  "代わりに --text で本文を渡してください（判定は行っていません）": "请改用 --text 传入正文（未做任何判定）。",
+  "訓練スループット（推論の帯域上限の対象外）": "训练吞吐量（不在推理带宽上限的适用范围内）",
+  "クラスタ・並列構成・要求レートの指標（単流decodeの上限の対象外）": "集群、并行配置或请求速率指标（不在单流 decode 上限的适用范围内）",
+  "表の列がdecodeと明記されていない（prefill・訓練・合算の区別が確定しない）": "表格列未注明 decode（无法排除 prefill、训练或合计）",
+  "訓練・学習の指標": "训练指标"
  },
  "ko": {
   "\n  代表例:": "\n  대표 예:",
@@ -1956,6 +1964,10 @@
   "【結論】本文が途中で切れているため、判定できる型の主張が見つかりません（全文はXで）": "【결론】본문이 잘려 판정 가능한 유형의 주장을 찾을 수 없습니다(전문은 X에서)",
   "メタ情報（判定対象外）: サイズ {a}件 / メモリ {b}件": "메타 정보(판정 제외): 크기 {a}건 / 메모리 {b}건",
   "OCRを使えません: {e}": "OCR을 사용할 수 없습니다: {e}",
-  "代わりに --text で本文を渡してください（判定は行っていません）": "대신 --text로 본문을 넘겨 주세요(판정은 하지 않았습니다)"
+  "代わりに --text で本文を渡してください（判定は行っていません）": "대신 --text로 본문을 넘겨 주세요(판정은 하지 않았습니다)",
+  "訓練スループット（推論の帯域上限の対象外）": "학습 처리량(추론 대역폭 상한 적용 대상 아님)",
+  "クラスタ・並列構成・要求レートの指標（単流decodeの上限の対象外）": "클러스터·병렬 구성·요청률 지표(단일 스트림 decode 상한 적용 대상 아님)",
+  "表の列がdecodeと明記されていない（prefill・訓練・合算の区別が確定しない）": "표 열이 decode라고 명시되지 않음(prefill·학습·합산 구분 불가)",
+  "訓練・学習の指標": "학습 지표"
  }
 }

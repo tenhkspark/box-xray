@@ -156,6 +156,10 @@ No setup is needed (Python 3.9+, standard library only). Verify with `bash tests
   `http://127.0.0.1:4000/v1/chat/completions`, i.e. to a model *you* run. It never leaves your host,
   but it does send text you pasted — do not use `--llm` on unpublished material.
 
+## Full sweep
+
+It enumerates text models and recipes from six distributors (NVIDIA, DeepSeek, Qwen, GLM, MiaAI, Niko1221) on GitHub/HuggingFace and runs `spot_check` on each item. The list is in `../fullsweep/manifest.json`, per-item outputs in `../fullsweep/out/`, and the review notes in `../fullsweep/review.md`. Categories excluded (diffusion, audio, etc.) and their counts are recorded in the manifest, never silently dropped.
+
 ## Tests
 
 ```bash

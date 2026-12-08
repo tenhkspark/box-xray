@@ -157,6 +157,10 @@ python3 spot_check.py --text "8.3x faster at 32k context, kv cache 1/8" \
   `http://127.0.0.1:4000/v1/chat/completions` に送ります。自分のホストの外には出ませんが、
   貼り付けた本文はそのモデルに渡ります。未公開の資料には使わないでください。
 
+## 全件掃引（full sweep）
+
+6つの配布元（NVIDIA・DeepSeek・Qwen・GLM・MiaAI・Niko1221）の GitHub/HuggingFace から、テキスト系モデルとレシピを列挙し、1件ずつ `spot_check` に通します。列挙の一覧は `../fullsweep/manifest.json`、1件ずつの出力は `../fullsweep/out/`、確認メモは `../fullsweep/review.md` に残します。対象外にした分類（拡散・音声など）と件数も manifest に記録し、黙って捨てません。
+
 ## テスト
 
 ```bash

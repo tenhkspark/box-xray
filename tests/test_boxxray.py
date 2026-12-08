@@ -823,5 +823,54 @@ class TestMetaAndOcr(unittest.TestCase):
         self.assertNotIn("Traceback", r.stdout + r.stderr)
 
 
+class TestNoClaimFooter(unittest.TestCase):
+    """判定できる主張が0件でも、自動出力の末尾マーカーを出す。"""
+
+    def test_footer_without_claims(self):
+        import subprocess
+        tool = os.path.join(os.path.dirname(__file__), "..", "spot_check.py")
+        env = dict(os.environ, CLAIM_XRAY_LANG="ja")
+        r = subprocess.run(["python3", tool, "--text", "Template with 42 items and no speed figures.", "--agent", "off"],
+                           capture_output=True, text=True, timeout=120, env=env)
+        self.assertIn("ここまで自動出力", r.stdout)
+
+
+class TestFalseContradictions(unittest.TestCase):
+    """表の隣接セルや訓練スループットを「不成立」にしない（最も危険な誤り）。"""
+
+    def test_pipe_table_is_not_a_pair(self):
+        import spot_check as sc
+        rows = sc.consistency_checks("64 | 60.9 (+7.4%)")
+        self.assertEqual(rows, [])
+        rows = sc.consistency_checks("0.0039 | 0.0111 | 97.1% | 2.9378 (+0.25%)")
+        self.assertEqual(rows, [])
+
+    def test_training_throughput_not_contradicted(self):
+        import spot_check as sc
+        t = ("| Model | System | GPUs | Precision | Sequence length | Tokens/s/GPU |\n"
+             "| DeepSeek-V3 | DGX-GB300 | 256 | MXFP8 | 4,096 | 6,288 |")
+        off = t.find("6,288")
+        c = dict(kind="toks", quote="6,288", value=6288, unit="tok/s", offset=off,
+                 context=sc.sentence_at(t, off), table=True)
+        st = dict(act=37e9, w=74e9, kv_tok=1e6, kv_const=0.0, max_pos=None, mla=False)
+        v, why = sc.judge(c, t, st)
+        self.assertEqual(v, "判定不能")
+        self.assertIn("訓練", why)
+
+
+class TestNameSuffixes(unittest.TestCase):
+    """モデル名の接尾辞（-2GB, E2B）をメモリ・サイズの主張と取り違えない。"""
+
+    def test_repo_name_suffix_is_not_a_memory_claim(self):
+        import spot_check as sc
+        c = sc.extract("For the Q4_K_M version, see NVIDIA-Nemotron-3.5-Bolt-E2B-2GB.")
+        self.assertEqual([x for x in c if x["kind"] in ("mem", "size")], [])
+
+    def test_real_memory_is_still_a_claim(self):
+        import spot_check as sc
+        c = sc.extract("runs on a 32GB card")
+        self.assertEqual([x["kind"] for x in c if x["kind"] == "mem"], ["mem"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

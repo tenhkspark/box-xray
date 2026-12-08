@@ -183,7 +183,7 @@ def resolve(url):
         for br in ("main", "master"):
             for fn in ("README.md", "readme.md", "README.rst"):
                 try:
-                    return "github", fetch(f"https://raw.githubusercontent.com/{o}/{r}/{br}/{fn}"), None
+                    return "github", fetch(f"https://raw.githubusercontent.com/{o}/{r}/{br}/{fn}", timeout=12), None
                 except Exception:
                     continue
         return "github", strip_html(fetch(u)), None
@@ -207,11 +207,14 @@ def model_from_repo(url, text="", limit=6):
         return None
     slug = f"{m.group(1)}/{m.group(2)}"
     names = re.findall(r"([A-Za-z0-9_.-]+\.sh)\b", text or "")
-    names = list(dict.fromkeys(["start.sh"] + names))[:limit]
+    names = list(dict.fromkeys(["start.sh"] + [n for n in names if re.search(r"start|serve|run|launch", n, re.I)] + names))[:min(limit, 3)]
+    started = __import__("time").time()
     for br in ("main", "master"):
         for fn in names:
+            if __import__("time").time() - started > 40:
+                return None          # 起動スクリプト探しに時間を掛けない（無いリポジトリが多い）
             try:
-                t = fetch(f"https://raw.githubusercontent.com/{slug}/{br}/{fn}", timeout=20)
+                t = fetch(f"https://raw.githubusercontent.com/{slug}/{br}/{fn}", timeout=8)
             except Exception:
                 continue
             for cand in MODEL_ARG.findall(t):
@@ -369,8 +372,8 @@ PAT = [
     ("kv", re.compile(r"(?:KV|キャッシュ|KVキャッシュ)[^。\n]{0,24}?" + NUMRE + r"\s*%")),
     ("pct", re.compile(NUMRE + r"\s*%")),
     ("time", re.compile(NUMRE + r"\s*(ms|ミリ秒|秒|\bs\b)")),
-    ("size", re.compile(r"(?<![A-Za-z0-9.])(\d[\d,]*(?:\.\d+)?)\s*B(?![A-Za-z0-9-])", re.I)),
-    ("mem", re.compile(r"(?<![A-Za-z0-9.])(\d[\d,]*(?:\.\d+)?)\s*(?:GB|GiB|MB|TB)\b", re.I)),
+    ("size", re.compile(r"(?<![A-Za-z0-9./_-])(\d[\d,]*(?:\.\d+)?)\s*B(?![A-Za-z0-9-])", re.I)),
+    ("mem", re.compile(r"(?<![A-Za-z0-9./_-])(\d[\d,]*(?:\.\d+)?)\s*(?:GB|GiB|MB|TB)\b", re.I)),
 ]
 
 BENCH_WORDS = ("MMLU", "GPQA", "AIME", "LiveCodeBench", "Codeforces", "HLE", "BBEH",
@@ -753,6 +756,12 @@ def judge(c, text, st, bits="bf16"):
             return "判定不能", i18n.t("重みが不明（実測のKVしか無い）ので、帯域の上限が出せない")
         if re.search(r"tok/s/GiB|TPM|tokens?/GiB", c["context"], re.I):
             return "判定不能", i18n.t("メモリ効率の指標（tok/s/GiB・TPM）で、速度ではない")
+        wide = text[max(0, off - 400):off + 150]
+        if re.search(r"tokens?/s/GPU|TFLOPs?/s|training|train(?:ing)?\s+throughput|訓練|MFU|epoch|steps?/s", sent + " " + wide, re.I):
+            return "判定不能", i18n.t("訓練スループット（推論の帯域上限の対象外）")
+        layout = sent + " " + line_at(text, off) + " " + table_header(text, off)
+        if re.search(r"\bTP\s*=|\bPP\s*=|\bEP\s*=|per[- ]node|cluster|NVLink|\bQPS\b|req(?:uests)?/s|pp\d{2,4}", layout, re.I):
+            return "判定不能", i18n.t("クラスタ・並列構成・要求レートの指標（単流decodeの上限の対象外）")
         if is_batched(clause):
             return "判定不能", i18n.t("並列時の合算値で、単流の帯域上限とは別物")
         hw = detect_hw(text)
@@ -781,6 +790,9 @@ def judge(c, text, st, bits="bf16"):
                 if bits_from_text(text) is None:
                     return "判定不能", (i18n.t("bf16の上限{v1:.0f}を超えるが、fp8なら上限{v2:.0f}。本文に精度が書かれていない").format(v1=thr, v2=thr_fp8))
                 return "判定不能", (i18n.t("bf16の上限{v1:.0f}を超えるが、この精度の重み次第（実際の tok/s は要実測）").format(v1=thr))
+            hdr = table_header(text, off)
+            if c.get("table") and hdr and not re.search(r"decode|生成|解码|디코드", hdr, re.I):
+                return "判定不能", i18n.t("表の列がdecodeと明記されていない（prefill・訓練・合算の区別が確定しない）")
             if c["value"] <= thr_i4:
                 if bits_from_text(text) is None:
                     return "判定不能", (i18n.t("bf16/fp8の上限を超えるが、int4なら上限{v1:.0f}。本文に精度が書かれていない").format(v1=thr_i4))
@@ -943,9 +955,9 @@ SCOPE_WORDS = ("prefill", "TTFT", "時刻", "並列", "合算", "独自指標", 
 # ---------------------------------------------------------------- 容量の算術（何本の文脈が載るか）
 
 # ---------------------------------------------------------------- 自己整合（測った数字どうしの算術）
-PAIR_PCT = re.compile(r"(?<![0-9,.])([0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?|[0-9]+(?:[.][0-9]+)?)[ ]*(?:→|->|to|[|])[ ]*([0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?|[0-9]+(?:[.][0-9]+)?)"
+PAIR_PCT = re.compile(r"(?<![0-9,.])([0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?|[0-9]+(?:[.][0-9]+)?)[ ]*(?:→|->|to)[ ]*([0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?|[0-9]+(?:[.][0-9]+)?)"
                       r".{0,24}?[(]([+-]?[0-9]+(?:[.][0-9]+)?)[ ]*%[)]")
-PAIR_X = re.compile(r"(?<![0-9,.])([0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?|[0-9]+(?:[.][0-9]+)?)[ ]*(?:→|->|to|[|])[ ]*([0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?|[0-9]+(?:[.][0-9]+)?)"
+PAIR_X = re.compile(r"(?<![0-9,.])([0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?|[0-9]+(?:[.][0-9]+)?)[ ]*(?:→|->|to)[ ]*([0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?|[0-9]+(?:[.][0-9]+)?)"
                     r".{0,24}?[(]([0-9]+(?:[.][0-9]+)?)[ ]*[x×][)]")
 
 
@@ -1166,6 +1178,9 @@ def dist_checks(text, repo):
         if re.search(r"RTX|GPU|VRAM|GB10|Spark|H100|H200|B200|A100|M4 |M3 |Strix|4070|5080|5090|3090|4090|5070|laptop", gpu_near, re.I):
             return []  # これはカードのVRAM。重みのサイズではない
 
+        wide_ctx = text[max(0, m.start() - 140):m.start() + 140]
+        if re.search(r"HF\s*cache|storage|disk|requirement|sufficient|headroom|around|about|見積|余裕", wide_ctx, re.I):
+            return []      # 「キャッシュ込み」「必要ストレージ」は重みの実寸と比べない
         near = text[max(0, m.start() - 80):m.start() + 80]
         scale = 1.0
         prec = ""
@@ -1250,7 +1265,8 @@ def usage(c, v, why):
 REASON_CLASSES = (
     ("守備範囲外（prefill・latency・時刻）",
      r"prefill|TTFT|時刻|待ち行列|latency|応答時間|初回の出力|first token|queue|wall-clock|time-to|延迟|首次输出|排队|带宽模型不适用|지연|첫 출력|대기 행렬|대역 모델의 적용 밖"),
-    ("並列・合算の主張", r"並列|合算|セッション|batched|aggregate|session|并行|合计|병렬|합산"),
+    ("訓練・学習の指標", r"訓練|学習|training|训练|학습"),
+    ("並列・合算の主張", r"並列|合算|セッション|batched|aggregate|session|parallel|cluster|并行|集群|병렬|합산|클러스터"),
     ("モデルが特定できない",
      r"モデルが特定|モデルの config|config が無い|config の max_position|model cannot be identified|No model config|model.*not identified|无法确定模型|没有模型的 config|모델을 특정|config 가 없다"),
     ("文脈長が書かれていない",
@@ -1406,6 +1422,22 @@ def dedupe_overlapping(claims):
     return kept
 
 
+def table_header(text, off, rows=8):
+    """表の行なら、直前の見出し行（| を含む）を返す。"""
+    ls = text.rfind("\n", 0, off) + 1
+    pos = ls
+    for _ in range(rows):
+        nl = text.rfind("\n", 0, max(0, pos - 1))
+        newpos = nl + 1 if nl >= 0 else 0
+        if newpos == pos:
+            break
+        pos = newpos
+        h = text[pos: text.find("\n", pos) if text.find("\n", pos) >= 0 else len(text)]
+        if "|" in h:
+            return h
+    return ""
+
+
 def table_col_kind(text, off):
     """表の行なら、列見出し（Prompt/Decode）から種類を返す。"""
     ls = text.rfind("\n", 0, off) + 1
@@ -1536,15 +1568,16 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
     if bits == "bf16":                    # 明示が無い時だけ本文の精度を採る
         bits = bits_from_text(text) or bits
     st = None
+    pre_msgs = []
     if not model:
         st = bind_model(text)
         if st:
             kv_kb = st['kv_tok'] / 1024 if st['kv_tok'] else i18n.t("不明")
-            print(i18n.t("モデル: {name}（本文の表記から。KV {kv}KB/token）").format(name=st['name'], kv=kv_kb))
+            pre_msgs.append(i18n.t("モデル: {name}（本文の表記から。KV {kv}KB/token）").format(name=st['name'], kv=kv_kb))
         if not st:
             st = pseudo_model(text, bits)
             if st:
-                print(i18n.t("（記事に書かれた規模の数だけを使う。KVは不明）"))
+                pre_msgs.append(i18n.t("（記事に書かれた規模の数だけを使う。KVは不明）"))
     if model:
         try:
             st = mx.model_stats(model, bits)
@@ -1560,6 +1593,8 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
     shown_model = model or (st.get("name") if st else None) or i18n.t("不明")
     print(i18n.t("出所: {kind}  /  モデル: {model}  /  重み: {bits}  /  本文 {n:,} 字").format(
         kind=kind, model=shown_model, bits=bits, n=len(text)))
+    for _m in pre_msgs:
+        print(_m)
     if is_truncated(text):
         print(i18n.t("※ 本文は途中で切れています（Xの表示上限）。切れた先の数値は判定に含みません"))
     print(i18n.t("判定の種類: 道具（自動）。手計算の検算は含まない"))
@@ -1672,6 +1707,8 @@ def run(url, text_override=None, model_override=None, bits="bf16", use_llm=False
         nothing_report(text)
         if tsv_path:
             print(i18n.t("書いた（0件）: {path}").format(path=tsv_path))
+        print(i18n.t("--- ここまで自動出力（spot_check / 本文抽出: {tool} / 除外ノイズ: {n}件）---").format(
+            tool=EXTRACT.get("tool") or i18n.t("なし"), n=noise_n))
         return 0
     if table:
         pad = 0 if i18n.LANG == "ja" else 1
