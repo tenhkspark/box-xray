@@ -530,7 +530,7 @@ def pair_reason(a, b):
         return i18n.t("単位が違う（{ua} vs {ub}）").format(ua=a["unit"], ub=b["unit"])
     if a["direction"] != b["direction"]:
         return i18n.t("向きが違う（高いほど良い／低いほど良い）")
-    for f, label in (("shots", "shot数"), ("tool", "tool有無"), ("thinking", "thinking")):
+    for f, label in (("shots", i18n.t("shot数")), ("tool", i18n.t("tool有無")), ("thinking", "thinking")):
         s1, s2 = a.get("stated", {}).get(f), b.get("stated", {}).get(f)
         if bool(s1) != bool(s2):
             return i18n.t("{label}が片側だけ明記").format(label=label)

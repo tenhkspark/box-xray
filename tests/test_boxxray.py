@@ -642,11 +642,12 @@ class TestBenchHybrid(unittest.TestCase):
     def test_help_has_agent_and_conditions_line(self):
         import subprocess
         tool = os.path.join(os.path.dirname(__file__), "..", "bench_ledger.py")
-        h = subprocess.run(["python3", tool, "--help"], capture_output=True, text=True, timeout=60)
+        env = dict(os.environ, CLAIM_XRAY_LANG="ja")
+        h = subprocess.run(["python3", tool, "--help"], capture_output=True, text=True, timeout=60, env=env)
         self.assertIn("--agent", h.stdout)
         r = subprocess.run(["python3", tool, "--card", "google/gemma-4-26B-A4B-it",
                             "--digest", "--offline", "--agent", "off"],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=120, env=env)
         self.assertEqual(r.returncode, 0)
         self.assertIn("条件", r.stdout)
 
