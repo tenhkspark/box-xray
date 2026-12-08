@@ -72,3 +72,12 @@ do not ship; round 3 said ship. Every finding was checked against the actual fil
   test counts, `measured --lang` missing, fixture licences → all adopted; regression tests now go through `extract()`.
 
 Not adopted: dropping `103 ×` as noise. It is the paper's own claim (10^3×); it stays, annotated, and is never judged.
+
+## 2026-12-08: Translation review (Gemini Neon)
+
+Neon (`gemini-4-neon-medium`) reviewed the en/zh/ko README/AGENTS and 110 CLI strings; every suggestion was applied only after a verbatim match was confirmed by machine.
+
+- Docs: 40 items, all applied (2 reworded by us: "本地服务", "扫描").
+- CLI: 30 of 40 applied plus 3 hand fixes. **Rejected**: "投機→투기" (collides with financial speculation; keep `추측(디코딩)`), "いちばん開いている→差距最大" (meaning reversed), "条件が揃っている→일치" (source means satisfied), individual "【】→[]" (converted all English strings at once for consistency).
+- Cleanup: en `【】`→`[]` (7 strings), zh `算数`→`算术` / `台帐`→`台账`, ko `수계산`→`직접 검산`, `추측 내역`→`추측 디코딩 내역`, and removal of leftover Japanese labels (`比較:不可` etc.).
+- Verification: tests 124/124, acceptance PASS (12 sources × 48 claims × 4 languages), `check-hybrid.sh` green.

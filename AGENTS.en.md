@@ -7,7 +7,7 @@ and how to tell a real failure from an expected one.
 
 ## What this tool is
 
-Two entrances over one core (`model_xray.py`).
+Two entry points over one core (`model_xray.py`).
 
 - **`boxxray.py`** answers "what runs on this box": which precisions fit, the bandwidth ceiling at a given
   context, and a ranked shortlist of candidates. Numbers are derived from the model config and a fixed

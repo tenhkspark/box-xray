@@ -5,7 +5,7 @@
 Turn advertising numbers into arithmetic. It reads a model card, a README, a blog post, a PR or a
 screenshot and answers one question.
 
-> **What can this number actually be used for?**
+> **What can this number actually be used for? What fits on this box?**
 
 It does not judge whether a model is good. It judges whether a claim is checkable, and when it is,
 whether the arithmetic holds.
@@ -51,7 +51,7 @@ outside the formula, so it is reported as unknown and measurement is required.
 - **What the excess costs**: on unified memory (GB10 and friends) the bandwidth is the same, so nothing is added; host RAM over PCIe counts as 54GB/s and NVMe as 7GB/s in the ceiling.
 - **A ledger of measurements** (`measured.py`): even a recipe with no numbers can be compared if the same model, node count and hardware has been measured. The ledger lives at `~/.cache/box-xray/measured.json` (`BOXXRAY_MEASURED` overrides it).
 - **Reading the gap**: when a measurement beats the ceiling, the tool names the mechanisms that could produce the gap (speculative decoding, parallel aggregation, a quantised KV cache), filtered by the size of the gap, and reports whether the text documents them. A number posted without its mechanism ends up as `no mechanism is documented (the formula cannot explain it)`.
-## Agent assist (optional; local board by default)
+## Agent assist (optional; local server by default)
 
 Only the *reading* of numbers is assisted; **the verdict comes from the machine's arithmetic alone**.
 
@@ -69,10 +69,10 @@ Only the *reading* of numbers is assisted; **the verdict comes from the machine'
 
 `spot_check` reports, for every claim, what a reader may do with it.
 
-- **単体:信頼 / single-value reliable** — does not contradict the arithmetic (context within config, KV capacity maths holds); it is not a measured fact
-- **比較:不可 / not comparable** — may be true, but is not grounds for comparing models
+- **single-value reliable** — does not contradict the arithmetic (context within config, KV capacity maths holds); it is not a measured fact
+- **Not comparable** — may be true, but is not grounds for comparing models
   (conditions unstated, proprietary metric)
-- **再現:未実施 / not reproduced** — a measured value; only re-running it under the stated conditions decides
+- **Not reproduced** — a measured value; only re-running it under the stated conditions decides
 - **不可 / contradicted** — arithmetic rules it out
 
 ```
@@ -86,7 +86,7 @@ because its conditions are missing — it is simply not usable as evidence for a
 
 | Claim | Compared against | Limit |
 |---|---|---|
-| speed-up (x/倍) | bandwidth roofline | **decode only**; prefill/TTFT out of scope |
+| speed-up (x) | bandwidth roofline | **decode only**; prefill/TTFT out of scope |
 | context (k/M) | `max_position_embeddings` | rope extension / hosted variants can exceed it |
 | tok/s | hardware bandwidth ceiling | **batched (B32, ×8, concurrent) is a different quantity** |
 | benchmark % | are conditions (shots/tool/thinking) stated | if not: not comparable |
@@ -105,7 +105,7 @@ Unknown stays unknown. The tool never fills a gap with a guess. In particular, e
 ## Toy models
 
 A **toy model** is a shape-only model: tiny dimensions, untrained weights. Its `tok/s` says
-"the model is small", not "the system is fast". If a document mentions `toy`, `init-toy`,
+"the model is small", not "the system is fast". If a document mentions `toy`, `init-toy`, `C_1=4, C_2=4`, or `d=64`,
 the tool prints a warning and refuses to read those numbers as performance.
 
 ```
@@ -138,7 +138,7 @@ No setup is needed (Python 3.9+, standard library only). Verify with `bash tests
 
 ## Output language
 
-`--lang ja|en|zh|ko`, or `CLAIM_XRAY_LANG`, or inferred from `LANG` (no hint at all → Japanese, the original language). Verdict labels, reasons, warnings and help are all switched; only strings without a translation fall back to Japanese.
+`--lang ja|en|zh|ko`, or `CLAIM_XRAY_LANG`, or inferred from `LANG` (no hint at all → Japanese, the original language). Verdict labels, reasons, warnings and help are all switched; all four languages are always kept in sync (missing keys, kana in zh/ko, and untranslated entries fail `tests/test_i18n_complete.py`, and `check.sh` verifies every CLI in all four languages).
 
 ## Network and privacy
 
@@ -155,7 +155,7 @@ No setup is needed (Python 3.9+, standard library only). Verify with `bash tests
 ## Tests
 
 ```bash
-bash tests/run_all.sh          # 40 refusal / false-positive / positive tests
+bash tests/run_all.sh          # refusal / false-positive / positive regression tests
 ```
 
 The tests are the point of the project: every false positive found on a real corpus (public repositories: MiaAI-Lab's 66 recipes and the official Google / NVIDIA / Qwen / DeepSeek / GLM
